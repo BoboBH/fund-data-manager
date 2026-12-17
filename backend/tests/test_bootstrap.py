@@ -1,0 +1,34 @@
+import json, pathlib
+import sqlalchemy as sa
+from funddm.collectors.bootstrap import bootstrap_funds
+from funddm.db.engine import get_engine
+from funddm.db.models import t_fund_nav, t_fund_info, t_fund_registry, t_crawl_batch, t_raw_fetch
+from funddm.raw_store import RawStore
+
+FIXTURE = json.loads(pathlib.Path(__file__).parent.joinpath("fixtures/daily_nav.json").read_text(encoding="utf-8"))
+IDS = sorted({str(r["fund"]["idStr"]) for r in FIXTURE["aaData"]})
+
+class S:
+    page_size_nav = 300
+    base_url = "https://eid.csrc.gov.cn"
+
+class FakeClient:
+    def __init__(self, payload): self.payload = payload
+    def get_json(self, path, params=None): return self.payload
+
+def test_bootstrap_seeds_universe(tmp_path):
+    engine = get_engine()
+    with engine.begin() as c:  # scoped cleanup (conditional deletes only)
+        c.execute(t_fund_nav.delete().where(t_fund_nav.c.EID_FUND_ID.in_(IDS)))
+        c.execute(t_fund_info.delete().where(t_fund_info.c.EID_FUND_ID.in_(IDS)))
+        c.execute(t_fund_registry.delete().where(t_fund_registry.c.EID_FUND_ID.in_(IDS)))
+        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "nav_snapshot"))
+        c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN == "nav_snapshot"))
+    stats = bootstrap_funds(engine=engine, client=FakeClient(FIXTURE), store=RawStore(str(tmp_path)),
+                            settings=S, dates=["2026-12-16", "2026-12-15"])
+    assert stats == {"dates_done": 2, "status": "DONE", "error": None}
+    with engine.begin() as c:
+        # 两个日期批次; 同 fixture 幂等 → fund 行仍为 9
+        batches = c.execute(sa.text("SELECT COUNT(*) FROM eid_crawl_batch WHERE DOMAIN='nav_snapshot'")).scalar()
+        info_n = c.execute(sa.text("SELECT COUNT(*) FROM eid_fund_info")).scalar()
+    assert batches == 2 and info_n == 9
