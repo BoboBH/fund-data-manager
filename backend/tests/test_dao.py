@@ -33,7 +33,7 @@ def test_batch_lifecycle(conn):
     row = conn.execute(select(t_crawl_batch.c.CURSOR_JSON, t_crawl_batch.c.ROWS_DONE,
                               t_crawl_batch.c.REQUESTS_DONE).where(
         t_crawl_batch.c.BATCH_ID == b["BATCH_ID"])).mappings().one()
-    assert row["CURSOR_JSON"] == '{"start": 300}' and row["ROWS_DONE"] == 300
+    assert row["CURSOR_JSON"] == '{"start": 300}' and row["ROWS_DONE"] == 300 and row["REQUESTS_DONE"] == 1
     finish_batch(conn, b["BATCH_ID"], "DONE")
     st = conn.execute(select(t_crawl_batch.c.STATUS).where(
         t_crawl_batch.c.BATCH_ID == b["BATCH_ID"])).scalar()
