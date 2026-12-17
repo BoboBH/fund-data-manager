@@ -1,4 +1,10 @@
+import pathlib
+
+import fitz
+
 from funddm.eid.extractors import extract_events
+
+FIX = pathlib.Path(__file__).parent / "fixtures"
 
 TITLE_MGR = "博时精选混合型证券投资基金基金经理变更公告"
 TEXT_MGR = "经公司研究决定，聘任王五担任本基金基金经理；解聘赵六本基金基金经理职务。"
@@ -91,3 +97,97 @@ def test_fee_no_match_low_placeholder():
 def test_mgr_unknown_blocklist():
     rows = extract_events("FC100050", "基金经理变更公告", "王某某因工作变动离任，赵六不再担任本基金基金经理职务。")
     assert rows[0]["CONFIDENCE"] == "MEDIUM" and rows[0]["MANAGER_NAME"] == "待人工确认"
+
+
+# ---- 真实语料调优(2026-12 归档公告实测): PyMuPDF 文本空白原样保留 ----
+# 表格单元格: 标签独占一行、值在相邻行; 日期/金额内部含空格("2026 年12 月14 日")
+REAL_TABLE_DATES = (
+    "权益登记日  \n2026 年12 月14 日 \n除息日  \n2026 年12 月14 日 \n"
+    "现金红利发放日  \n2026 年12 月15 日 \n分红对象  \n全体持有人。"
+)
+
+
+def test_compact_table_cell_dates():
+    # 标签与值分处相邻单元格 → 去空白 compact 后相邻可匹配
+    rows = extract_events("FC130050", "收益分配公告", REAL_TABLE_DATES)
+    r = rows[0]
+    assert (r["RECORD_DATE"], r["EX_DATE"], r["PAY_DATE"]) == ("2026-12-14", "2026-12-14", "2026-12-15")
+    assert r["CONFIDENCE"] == "MEDIUM"
+
+
+def test_pay_date_fallback_honglikuan():
+    # 真实语料: 无"红利发放日"标签, 只有划款句(日期内空格) → 红利款将于X兜底
+    rows = extract_events("FC130050", "收益分配公告",
+                          "2、现金红利款将于2026 年12 月16 日自本基金托管账户划出。")
+    r = rows[0]
+    assert r["PAY_DATE"] == "2026-12-16"
+    assert r["RECORD_DATE"] is None and r["EX_DATE"] is None
+    assert r["CONFIDENCE"] == "MEDIUM"
+
+
+def test_reinvest_confirm_date_not_extracted():
+    # 真实语料: 红利再投资确认日期不是分红字段 → 不得误提取为 RECORD/EX/PAY
+    rows = extract_events("FC130050", "收益分配公告",
+                          "本公司将于2026 年12 月15 日对红利再投资所产生的基金份额进行确认。")
+    r = rows[0]
+    assert r["RECORD_DATE"] is None and r["EX_DATE"] is None and r["PAY_DATE"] is None
+    assert r["PER_UNIT_AMOUNT"] is None and r["CONFIDENCE"] == "LOW"
+
+
+def test_compact_amount_families():
+    # 每10份...所分配金额(真实语料句式, 金额内空格)
+    rows = extract_events("FC130050", "收益分配公告", "金额或每10 份基金份额所分配金额0.5380 元等与本次分红相关事项不符的")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.0538
+    # 每1份派发
+    rows1 = extract_events("FC130050", "收益分配公告", "每份基金份额派发现金红利0.03 元。")
+    assert rows1[0]["PER_UNIT_AMOUNT"] == 0.03
+    # 每10份 与 每1份 并存 → per-N 优先
+    rows2 = extract_events("FC130050", "收益分配公告",
+                           "每10 份基金份额所分配金额0.5380 元。每份基金份额派发现金红利0.0538 元。")
+    assert rows2[0]["PER_UNIT_AMOUNT"] == 0.0538
+
+
+def test_compact_plan_cell_amount():
+    # 真实分红公告表格: "本次分红方案（单位：元/10份基金份额）0.1070" → 每份 0.0107
+    rows = extract_events("FC130050", "收益分配公告",
+                          "本次分红方案（单位：元/10份基金份额） \n0.1070有关年度分红次数的说明")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.0107
+
+
+def test_reit_total_allocation():
+    # 公募REIT: 只披露总额(逗号分组), 无每份金额 → PER_UNIT_AMOUNT 保持 None + PARSE_NOTE 标注
+    text = "行收益分配。本次拟分配人民币40,450,000.00 元，占截止基准日公募REITs 可供分配金额的比例。"
+    rows = extract_events("FC130050", "收益分配公告", text)
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["PER_UNIT_AMOUNT"] is None
+    assert "REIT总额分配" in r["PARSE_NOTE"]
+    assert r["CONFIDENCE"] == "MEDIUM"
+
+
+def test_manager_and_fee_compact():
+    # 聘任/解聘 与 费率调整 在真实 PDF 里含空格/换行 → compact 后照常命中
+    rows = extract_events("FC100050", "基金经理变更公告",
+                          "经公司研究决定，聘 任 王 五 担任本基金基金经理；解 聘 赵 六 职务。")
+    assert {(r["MANAGER_NAME"], r["CHANGE_TYPE"], r["CONFIDENCE"]) for r in rows} == {
+        ("王五", "新任", "HIGH"), ("赵六", "离任", "HIGH")}
+    fee_rows = extract_events("FC140010", "费率调整公告",
+                              "本基金管理费年费率由 1.50%调整为\n1.20%；托管费年费率由0.25%调整为0.20%。")
+    assert {(r["FEE_TYPE"], r["OLD_RATE"], r["NEW_RATE"]) for r in fee_rows} == {
+        ("管理费", 1.5, 1.2), ("托管费", 0.25, 0.2)}
+
+
+def test_real_pdf_dividend_extraction():
+    """真实归档 PDF 哨兵(兴证全球分红公告 1644428): 表格日期跨行+金额在
+    "分红方案(单位:元/10份基金份额)" 单元格 — 锚定 compact 匹配不回退。"""
+    with fitz.open(str(FIX / "dividend_real.pdf")) as doc:
+        text = "".join(pg.get_text() for pg in doc)
+    rows = extract_events("FC130050", "收益分配公告", text)
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["DIVIDEND_TYPE"] == "CASH"
+    assert r["RECORD_DATE"] == "2026-12-14"
+    assert r["EX_DATE"] == "2026-12-14"
+    assert r["PAY_DATE"] == "2026-12-15"
+    assert r["PER_UNIT_AMOUNT"] == 0.0107
+    assert r["CONFIDENCE"] == "MEDIUM"

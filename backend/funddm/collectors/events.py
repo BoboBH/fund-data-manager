@@ -93,9 +93,14 @@ def parse_recent_events(engine, client, lookback_days: int = 3, data_root: str =
                     c.execute(sa.text(f"DELETE FROM {table.name} WHERE ANNOUNCE_DETAIL_ID=:a"),
                               {"a": b["udid"]})
                     for ev in events:
+                        # 提取器注释(REIT总额分配 total=...)与 title 注释拼接保留,
+                        # 不能被 title 注释整体覆盖(否则总额信息入库即丢)
+                        note = f"title={b['REPORT_NAME'][:80]}"
+                        if ev.get("PARSE_NOTE"):
+                            note = f"{note};{ev['PARSE_NOTE']}"
                         row = {"ANNOUNCE_DETAIL_ID": b["udid"], "EID_FUND_ID": b["FUND_ID"],
                                "FUND_CODE": b["FUND_CODE"], "FUND_SHORT_NAME": b["FUND_SHORT_NAME"],
-                               **ev, "PARSE_NOTE": f"title={b['REPORT_NAME'][:80]}"}
+                               **ev, "PARSE_NOTE": note}
                         if b["REPORT_CODE"] == "FC100050":
                             row.setdefault("CHANGE_DATE", None)
                         if b["REPORT_CODE"] == "FC140010":

@@ -142,3 +142,40 @@ def test_fee_event_effect_date_none():
     with engine.begin() as c:  # cleanup: 勿在 dev 库残留假公告(真站 events-parse 会扫到)
         c.execute(t_event_fee.delete().where(t_event_fee.c.ANNOUNCE_DETAIL_ID == 999005))
         c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID == 999005))
+
+
+def test_reit_total_note_lands_in_db(monkeypatch):
+    """REIT 总额分配(真实语料句式): 提取器不给 PER_UNIT_AMOUNT, 只给 PARSE_NOTE 注释
+    (REIT总额分配 total=...元) — 组装层必须保留提取器注释(title 注释拼接), 否则
+    总额信息入库即丢。无日期 → EX_DATE 落哨兵占位 1000-01-01。PDF 文本桩替代真实下载。"""
+    import funddm.collectors.events as ev_mod
+    from funddm.db.models import t_event_dividend
+    reit_text = ("行收益分配。本次拟分配人民币40,450,000.00 元，占截止基准日"
+                 "公募REITs 可供分配金额的比例。")
+    monkeypatch.setattr(ev_mod, "_pdf_text", lambda *a, **k: reit_text)
+    engine = get_engine()
+    bull = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999006, "UPLOAD_INFO_ID": 888006,
+            "REPORT_CODE": "FC130050", "REPORT_NAME": "测试REIT收益分配公告",
+            "PDF_PATH": "stub.pdf", "UPLOAD_DATE": dt.date.today().isoformat()}
+    with engine.begin() as c:
+        c.execute(t_event_dividend.delete().where(t_event_dividend.c.ANNOUNCE_DETAIL_ID == 999006))
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID == 999006))
+        insert_rows(c, t_bulletin, [bull], ["PDF_PATH", "XBRL_PATH"])
+
+    class C:
+        def get(self, path, params=None):
+            raise AssertionError("no download expected")
+
+    r = parse_recent_events(engine, C(), lookback_days=7)
+    assert r["status"] == "DONE" and r["events"] >= 1
+    with engine.begin() as c:
+        row = c.execute(sa.text("SELECT PER_UNIT_AMOUNT, EX_DATE, CONFIDENCE, PARSE_NOTE "
+                                "FROM eid_event_dividend WHERE ANNOUNCE_DETAIL_ID=999006")).mappings().one()
+    assert row["PER_UNIT_AMOUNT"] is None  # 总额绝不冒充每份金额(每份需份额数, ETL侧计算)
+    assert row["CONFIDENCE"] == "MEDIUM"
+    assert "REIT总额分配 total=40450000.0元" in row["PARSE_NOTE"]
+    assert "title=测试REIT收益分配公告" in row["PARSE_NOTE"]  # 原有 title 注释保留
+    assert row["EX_DATE"] == dt.date(1000, 1, 1)  # 无日期 → 哨兵占位
+    with engine.begin() as c:  # cleanup: 勿在 dev 库残留假公告(真站 events-parse 会扫到)
+        c.execute(t_event_dividend.delete().where(t_event_dividend.c.ANNOUNCE_DETAIL_ID == 999006))
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID == 999006))
