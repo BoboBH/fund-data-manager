@@ -34,6 +34,12 @@ class BoomOnPage2Collector(DemoCollector):
             raise RuntimeError("server exploded")
         return super().fetch_page(cursor)
 
+class StuckCursorCollector(DemoCollector):
+    """fetch_page 永远返回同一游标(空页未推进 start 的典型形状) → 基类无进展守卫必须止损。"""
+    def fetch_page(self, cursor):
+        self._last_params = {"start": (cursor or {}).get("start", 0), "tick": len(self.handled)}
+        return PAGES[0], {"start": 1}  # 恒定游标, 永不推进
+
 class FakeResp:
     """无 _last_result 属性 → 走重序列化回退, 保证 fake client 可用。"""
     def get_json(self, path, params=None): return PAGES[0]
@@ -113,6 +119,18 @@ def test_finish_failure_does_not_propagate(tmp_path, monkeypatch):
     stats = col.run()  # 不得向外抛异常
     assert stats["status"] == "FAILED"  # 终态未落库 → 不得伪装 DONE
     assert "gone away" in stats["error"]
+
+def test_no_progress_cursor_stops(tmp_path):
+    """回归: 游标原样返回 → 旧逻辑无限循环; 修复后同游标即止损。
+    页面事务(登记/落库/_update_cursor)在止损前照常提交。"""
+    col, engine = _mk(StuckCursorCollector, tmp_path)
+    stats = col.run()
+    assert stats["status"] == "DONE" and stats["requests"] == 2  # 首页正常 + 第二次同游标即止
+    assert len(col.handled) == 2
+    with engine.connect() as c:
+        row = c.execute(select(t_crawl_batch.c.CURSOR_JSON)
+                        .where(t_crawl_batch.c.DOMAIN == "misc")).mappings().one()
+    assert json.loads(row["CURSOR_JSON"]) == {"start": 1}  # 游标簿记保留原样(可人工排查)
 
 def test_backoff_skip(tmp_path):
     import datetime as dt

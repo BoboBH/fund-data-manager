@@ -19,7 +19,11 @@ log = logging.getLogger("funddm.nav_snapshot")
 
 
 class NavSnapshotCollector(PagedCollector):
-    """domain=nav_snapshot。mode: snapshot(单日,publicDailyReportData) / catchup(区间,nav_more)。"""
+    """domain=nav_snapshot。mode: snapshot(单日,publicDailyReportData) / catchup(区间,nav_more)。
+
+    DATA_DATE 语义: 窗口标签日(快照=估值日,补漏=窗口末日), 非行级日期;
+    行级日期以 raw 内 VALUATION_DATE 为准 — 下游 ETL 勿按 DATA_DATE 过滤行。
+    """
     domain = "nav_snapshot"
     endpoint = ENDPOINTS["nav_daily"]
 
@@ -50,7 +54,11 @@ class NavSnapshotCollector(PagedCollector):
         self._last_params = params  # 契约: 供基类登记 PARAM_JSON/PARAM_SHA256
         payload = self.client.get_json(url, params)
         total, rows = parse_nav_page(payload)
-        nxt = {"start": start + len(rows)} if start + len(rows) < total else None
+        # 空页止损: rows 为空时不得再以原 start 造游标(200+空页+total 未变是
+        # 服务端常见异常形状, 旧逻辑 start+0<total → 同游标死循环)
+        nxt = {"start": start + len(rows)} if rows and start + len(rows) < total else None
+        if not rows and start < total:
+            log.warning("empty page at start=%s but total=%s — stopping batch early", start, total)
         return payload, nxt
 
     def handle_page(self, payload: dict, page_meta: dict):
@@ -62,7 +70,7 @@ class NavSnapshotCollector(PagedCollector):
             log.info("page start=%s skipped %d malformed rows (missing fid/code/valuationDate)",
                      (page_meta.get("cursor") or {}).get("start", 0), skipped)
         with self.engine.begin() as c:
-            insert_rows(c, t_fund_registry, registry, ["FUND_NAME", "TRACK_FLAG"])
+            insert_rows(c, t_fund_registry, registry, ["FUND_NAME"])  # TRACK_FLAG 不覆盖: 人工置 0 不得被采集重置
             insert_rows(c, t_fund_info, funds, ["SHORT_NAME"])
             insert_rows(c, t_fund_nav, nav,
                         ["SHARE_NAV", "TOTAL_NAV", "ASSET_NAV", "GAIN_PER", "GAIN_PER_WAN",

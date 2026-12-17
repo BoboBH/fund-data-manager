@@ -58,16 +58,23 @@ class PagedCollector(abc.ABC):
                 payload, nxt = self.fetch_page(cursor)
                 n_rows = len(payload.get("aaData") or [])
                 rel = self.relkey(payload, cursor)
+                prev, cursor = cursor, nxt
                 with self.engine.begin() as conn:
-                    fetch_id = self._record_and_store(conn, payload, cursor, rel)
-                    self.handle_page(payload, {"fetch_id": fetch_id, "cursor": cursor,
+                    fetch_id = self._record_and_store(conn, payload, prev, rel)
+                    self.handle_page(payload, {"fetch_id": fetch_id, "cursor": prev,
                                                "rel_path": f"{self.domain}/{rel}"})
                     stats["rows"] += n_rows
                     stats["requests"] += 1
-                    cursor = nxt
                     self._update_cursor(conn, batch["BATCH_ID"], cursor,
                                         stats["rows"], stats["requests"])
                 if nxt is None:
+                    break
+                # 无进展守卫: fetch_page 返回与本次请求相同的游标(如空页未推进
+                # start)时, 下一轮将原样重抓同一页 → 无穷循环。页面事务已提交
+                # (登记/业务行/游标簿记齐全), 主动止损待人工排查。
+                if nxt == prev:
+                    self.log.warning("no-progress cursor at %s — stopping to avoid "
+                                     "infinite loop", nxt)
                     break
         except Exception as e:
             stats.update(status="FAILED", error=str(e))
