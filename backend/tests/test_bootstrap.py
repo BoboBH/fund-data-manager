@@ -13,8 +13,16 @@ class S:
     base_url = "https://eid.csrc.gov.cn"
 
 class FakeClient:
-    def __init__(self, payload): self.payload = payload
-    def get_json(self, path, params=None): return self.payload
+    """Task-10 分页形状: 奇数次返回 fixture(total=36481), 偶数次返回空页(total=20)。
+    每日期 2 页即止, 避免按 36481 逐页扫库(原实现 1825 页/日期, 测试 ~97s)。"""
+    def __init__(self, payload):
+        self.payload = payload
+        self._called = 0
+    def get_json(self, path, params=None):
+        self._called += 1
+        if self._called % 2 == 1:
+            return self.payload
+        return {"iTotalDisplayRecords": len(self.payload["aaData"]), "aaData": []}
 
 def test_bootstrap_seeds_universe(tmp_path):
     engine = get_engine()
