@@ -33,9 +33,16 @@ def main():
     p1 = sub.add_parser("bootstrap-funds")
     p1.add_argument("--dates", nargs="+", required=True,
                     help="快照日期 YYYY-MM-DD，如最近交易日与前一交易日")
+    p2 = sub.add_parser("nav-catchup"); p2.add_argument("--start", required=True); p2.add_argument("--end", required=True)
+    p3 = sub.add_parser("bulletin-daily"); p3.add_argument("--start", required=True); p3.add_argument("--end", required=True)
+    p4 = sub.add_parser("pdf-backlog"); p4.add_argument("--limit", type=int, default=200)
+    p5 = sub.add_parser("xbrl-backlog"); p5.add_argument("--limit", type=int, default=200)
+    p6 = sub.add_parser("fund-info-backfill"); p6.add_argument("--limit", type=int, default=200)
+    p7 = sub.add_parser("events-parse"); p7.add_argument("--lookback", type=int, default=3)
+    p8 = sub.add_parser("weekly-dict")
     args = ap.parse_args()
-    # --dates 先验格式, 拼写错误在发出首个节流真站请求前即退出
-    for d in args.dates:
+    # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
+    for d in getattr(args, "dates", ()) or []:
         try:
             dt.datetime.strptime(d, "%Y-%m-%d")
         except ValueError:
@@ -46,8 +53,34 @@ def main():
         from funddm.collectors.bootstrap import bootstrap_funds
         stats = bootstrap_funds(engine=engine, client=client, store=store, settings=s,
                                 dates=args.dates)
-        log.info("bootstrap result: %s", stats)
-        print(stats)
+    elif args.cmd == "nav-catchup":
+        from funddm.collectors.nav_snapshot import NavSnapshotCollector
+        stats = NavSnapshotCollector(client=client, store=store, engine=engine, settings=s,
+                                     mode="catchup", start_date=args.start, end_date=args.end).run()
+    elif args.cmd == "bulletin-daily":
+        from funddm.collectors.bulletin_index import BulletinIndexCollector
+        stats = BulletinIndexCollector(client=client, store=store, engine=engine, settings=s,
+                                       start_date=args.start, end_date=args.end).run()
+    elif args.cmd == "pdf-backlog":
+        from funddm.collectors.document_pdf import pdf_backlog
+        done = pdf_backlog(engine, client, s.data_root, s, limit=args.limit)
+        stats = {"status": "DONE", "done": done}
+    elif args.cmd == "xbrl-backlog":
+        from funddm.collectors.xbrl_instance import xbrl_backlog
+        done = xbrl_backlog(engine, client, s.data_root, s, limit=args.limit)
+        stats = {"status": "DONE", "done": done}
+    elif args.cmd == "fund-info-backfill":
+        from funddm.collectors.fund_info import fund_info_backlog
+        done = fund_info_backlog(engine, client, s.data_root, s, limit=args.limit)
+        stats = {"status": "DONE", "done": done}
+    elif args.cmd == "events-parse":
+        from funddm.collectors.events import parse_recent_events
+        stats = parse_recent_events(engine, client, lookback_days=args.lookback, data_root=s.data_root)
+    elif args.cmd == "weekly-dict":
+        from funddm.collectors.dictionary import weekly_dict
+        stats = weekly_dict(engine, client, s.data_root)
+    log.info("%s result: %s", args.cmd, stats)
+    print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码
     sys.exit(0 if stats.get("status") == "DONE" else 1)
 
