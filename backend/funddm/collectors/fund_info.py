@@ -10,7 +10,11 @@ ODKU 补齐 eid_fund_info(全称/成立日/托管人/经理/类型/双费率), �
 台账入批次 ERROR_MSG("non-200 skipped: fid:HTTP n", 前 10 条), 批次仍 DONE。
 扫描循环异常(如 EidFetchError — client 内部已重试 3 次)→ 批次 FAILED +
 摘要(str[:1000]), done 计数仍返回。收尾以 update_batch_cursor 写计数:
-ROWS_DONE=成功补齐数, REQUESTS_DONE=本批扫描行数。
+ROWS_DONE=成功补齐数, REQUESTS_DONE=本批扫描行数; 终态写出加防护,
+finish 失败不外抛、不掩盖原结果。
+
+多页族解析仍可能 SKELETON——重扫由 DETAIL_LAST_FETCH 推进与季度全刷控制,
+冒烟期观察 "SKELETON 且 DETAIL_LAST_FETCH 非空" 计数。
 """
 from __future__ import annotations
 
@@ -60,13 +64,14 @@ def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200
                           params, url, res, stored, dt.date.today())
                 c.execute(sa.text(
                     "UPDATE eid_fund_info SET FULL_NAME=:f, FOUND_DATE=:d, CUSTODIAN_NAME=:c, "
-                    "MANAGER_NAME=:m, FUND_TYPE_NAME=:t, MGMT_FEE_RATE=:mf, CUSTODY_FEE_RATE=:cf, "
+                    "MANAGER_NAME=:m, FUND_TYPE_NAME=:t, ORGAN_NAME=:o, "
+                    "MGMT_FEE_RATE=:mf, CUSTODY_FEE_RATE=:cf, "
                     "INFO_STATUS=:s WHERE EID_FUND_ID=:fid"),
                     {"f": fields["FULL_NAME"], "d": fields["FOUND_DATE"],
                      "c": fields["CUSTODIAN_NAME"], "m": fields["MANAGER_NAME"],
-                     "t": fields["FUND_TYPE_NAME"], "mf": fields["MGMT_FEE_RATE"],
-                     "cf": fields["CUSTODY_FEE_RATE"], "s": fields["INFO_STATUS"],
-                     "fid": r["fid"]})
+                     "t": fields["FUND_TYPE_NAME"], "o": fields["ORGAN_NAME"],
+                     "mf": fields["MGMT_FEE_RATE"], "cf": fields["CUSTODY_FEE_RATE"],
+                     "s": fields["INFO_STATUS"], "fid": r["fid"]})
                 c.execute(sa.text("UPDATE eid_fund_registry SET DETAIL_LAST_FETCH=:d "
                                   "WHERE EID_FUND_ID=:fid"),
                           {"d": dt.date.today(), "fid": r["fid"]})
@@ -78,8 +83,11 @@ def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200
         note = "non-200 skipped: " + "; ".join(f"{fid}:{msg}" for fid, msg in failures[:10])
         error = ((error + "; ") if error else "") + note
         error = error[:1000] if error else None
-    with engine.begin() as c:
-        update_batch_cursor(c, batch["BATCH_ID"], None, rows_done=done,
-                            requests_done=len(rows))
-        finish_batch(c, batch["BATCH_ID"], status, error)
+    try:  # 终态写出: 计数 + 状态; 失败不外抛、不掩盖原结果
+        with engine.begin() as c:
+            update_batch_cursor(c, batch["BATCH_ID"], None, rows_done=done,
+                                requests_done=len(rows))
+            finish_batch(c, batch["BATCH_ID"], status, error)
+    except Exception:  # noqa: BLE001
+        log.exception("finish failed for batch %s", batch["BATCH_ID"])
     return done

@@ -1,10 +1,12 @@
 """fund_detail.do 服务端渲染页 → 字段抽取(best-effort 正则, 容忍标签系不齐)。
 
-真页标签系(基金名称/基金类别/基金合同生效日期)与理想标签系(基金全称/
-基金类型/成立日期)不重合 — 见 tests/fixtures/fund_detail.html; 命中即取,
-未命中留 None, 全称或成立日任一命中才置 FULL(余字段可后轮补齐)。
+标签词表跨两个页族: 理想系(基金全称/基金类型/基金成立日期)与真实系
+(基金名称/基金类别/基金合同生效日期 — 见 tests/fixtures/fund_detail.html
+157KB 实抓页), 两者按优先序合并为别名链, 命中即取, 未命中留 None。
+全称或成立日任一命中才置 FULL(余字段可后轮补齐)。
 托管人先试全称标签"基金托管人", "托管人"兜底可能误抓"托管费率"附近文本
-— acceptable (fallback only)。
+— acceptable (fallback only)。真页"基金名称"标签在页头备注区会先出现一次
+(值为空), 正则因值组至少 1 字符而自然跳过、命中概况区第二处(带真值)。
 """
 from __future__ import annotations
 import re
@@ -16,12 +18,14 @@ def _grab(html: str, label: str, maxlen: int = 200) -> str | None:
 
 
 def parse_fund_detail(html: str) -> dict:
-    full = _grab(html, "基金全称")
-    found = _grab(html, "基金成立日期") or _grab(html, "成立日期")
+    full = _grab(html, "基金全称") or _grab(html, "基金名称")
+    found = _grab(html, "基金成立日期") or _grab(html, "成立日期") \
+        or _grab(html, "基金合同生效日期")
     found = found[:10] if found else None
     custodian = _grab(html, "基金托管人") or _grab(html, "托管人")
+    organ = _grab(html, "基金管理人")
     manager = _grab(html, "现任基金经理") or _grab(html, "基金经理")
-    type_name = _grab(html, "基金类型")
+    type_name = _grab(html, "基金类型") or _grab(html, "基金类别")
 
     def rate(label):
         m = re.search(label + r"[^<]*</[^>]+>\s*<[^>]+>\s*([\d.]+)\s*%", html)
@@ -29,6 +33,6 @@ def parse_fund_detail(html: str) -> dict:
 
     status = "FULL" if (full or found) else "SKELETON"
     return {"FULL_NAME": full, "FOUND_DATE": found, "CUSTODIAN_NAME": custodian,
-            "MANAGER_NAME": manager, "FUND_TYPE_NAME": type_name,
+            "ORGAN_NAME": organ, "MANAGER_NAME": manager, "FUND_TYPE_NAME": type_name,
             "MGMT_FEE_RATE": rate("管理费率"), "CUSTODY_FEE_RATE": rate("托管费率"),
             "INFO_STATUS": status}

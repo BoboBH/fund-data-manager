@@ -1,16 +1,16 @@
 """fund_detail 详情页补齐采集测试: fake client 注入, 无 HTTP, 走 dev 库。
 
 覆盖:
-- parse_fund_detail 字段抽取(全称/成立日/托管人/经理/类型/双费率)与
+- parse_fund_detail 字段抽取(全称/成立日/托管人/管理人/经理/类型/双费率)与
   INFO_STATUS 判定(全称或成立日任一命中 → FULL)。
 - fund_info_backlog 全链路: SKELETON 扫描 → 详情页抓取 → RawStore 落盘
   → catalog 登记 → eid_fund_info 补齐置 FULL → registry DETAIL_LAST_FETCH 推进
   → 批次 DONE。
 - 非 200: 跳过不推进(INFO_STATUS 保持 SKELETON, 不登记不落盘),
   台账入批次 ERROR_MSG("non-200 skipped"), 批次仍 DONE。
-- 真实 fixture(157KB fund_detail.html)锚定: 真页标签为 基金名称/基金类别/
-  基金合同生效日期 系, 与解析器的 基金全称/基金类型/成立日期 系不重合 —
-  现阶段真页仅托管人命中, 余 None → SKELETON(解析器 best-effort, 容忍)。
+- 真实 fixture(157KB fund_detail.html)锚定: 真页标签系(基金名称/基金类别/
+  基金合同生效日期)经别名链并入解析器 — 断言按实测抽取值钉死(词表回归哨兵)。
+  该页 基金合同生效日期 值为空、无经理/费率栏 → 此三字段留 None 属预期。
 
 目标基金用 dev 库现有 SKELETON 行 EID_FUND_ID='88'(博时精选混合, 050004;
 synthetic HTML 即按该基金编写)。其他 SKELETON 行在测试期间临时置 'HOLD'
@@ -49,6 +49,7 @@ def test_parse_fields():
     assert f["FULL_NAME"] == "博时精选混合型证券投资基金"
     assert f["FOUND_DATE"] == "2004-06-22"
     assert f["CUSTODIAN_NAME"] == "中国工商银行股份有限公司"
+    assert f["ORGAN_NAME"] == "博时基金管理有限公司"
     assert f["MGMT_FEE_RATE"] == 1.5 and f["CUSTODY_FEE_RATE"] == 0.25
     assert f["MANAGER_NAME"] == "张三,李四"
     assert f["FUND_TYPE_NAME"] == "混合型"
@@ -60,18 +61,21 @@ def test_status_decision():
 
 
 def test_real_fixture_extraction():
-    """真页(157KB fixture)锚定: 仅托管人命中, 余 None → SKELETON。
-    真页标签系(基金名称/基金类别/基金合同生效日期)与解析器标签系不重合,
-    此测试固化当前 best-effort 行为, 未来若补标签别名须同步更新。"""
+    """真页(157KB fixture)锚定 — 词表回归哨兵: 标签词表若再漂移, 此处先红。
+    断言值为 2026-12-17 实抓页实测抽取(非杜撰); 基金合同生效日期 该页为空值、
+    经理/费率栏缺失 → 三字段 None 属预期, 不影响 FULL 判定(全称命中)。"""
     import pathlib
     html = pathlib.Path(__file__).parent.joinpath("fixtures/fund_detail.html").read_text(
         encoding="utf-8", errors="replace")
     f = parse_fund_detail(html)
+    assert f["INFO_STATUS"] == "FULL"
+    assert f["FULL_NAME"] == "光大阳光现金宝货币型集合资产管理计划"
+    assert f["ORGAN_NAME"] == "光大保德信基金管理有限公司"
     assert f["CUSTODIAN_NAME"] == "中国证券登记结算有限责任公司"
-    assert f["FULL_NAME"] is None and f["FOUND_DATE"] is None
-    assert f["MANAGER_NAME"] is None and f["FUND_TYPE_NAME"] is None
+    assert f["FUND_TYPE_NAME"] == "货币型"
+    assert f["FOUND_DATE"] is None
+    assert f["MANAGER_NAME"] is None
     assert f["MGMT_FEE_RATE"] is None and f["CUSTODY_FEE_RATE"] is None
-    assert f["INFO_STATUS"] == "SKELETON"
 
 
 class R:
@@ -147,7 +151,7 @@ def test_backlog_updates(tmp_path, solo_skeleton):
     assert (tmp_path / "fund_detail" / f"{FID}.html").exists()  # 原始 HTML 落盘
     with engine.begin() as c:
         st = c.execute(sa.text("SELECT INFO_STATUS, FOUND_DATE, FULL_NAME, MGMT_FEE_RATE, "
-                               "CUSTODY_FEE_RATE, CUSTODIAN_NAME FROM eid_fund_info "
+                               "CUSTODY_FEE_RATE, CUSTODIAN_NAME, ORGAN_NAME FROM eid_fund_info "
                                "WHERE EID_FUND_ID=:f"), {"f": FID}).mappings().one()
         reg = c.execute(sa.text("SELECT DETAIL_LAST_FETCH FROM eid_fund_registry "
                                 "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()
@@ -159,6 +163,7 @@ def test_backlog_updates(tmp_path, solo_skeleton):
     assert st["FOUND_DATE"].isoformat() == "2004-06-22"
     assert st["FULL_NAME"] == "博时精选混合型证券投资基金"
     assert st["CUSTODIAN_NAME"] == "中国工商银行股份有限公司"
+    assert st["ORGAN_NAME"] == "博时基金管理有限公司"
     assert float(st["MGMT_FEE_RATE"]) == 1.5 and float(st["CUSTODY_FEE_RATE"]) == 0.25
     assert reg is not None  # DETAIL_LAST_FETCH 已推进
     assert cat == 1
