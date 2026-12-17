@@ -21,7 +21,10 @@
   若将来真站出现 XBRL 行, 该测试需先加同款过滤参数。
 清理纪律(只删测试自留痕, 不碰真站历史簿记):
 - bulletin 按 fake UPLOAD_INFO_DETAIL_ID (999001-999004) 条件删除;
-- catalog 按 fake uploadInfoDetailId 前缀(PARAM_JSON LIKE '%"uploadInfoDetailId": 99900_%');
+- catalog 按 fake 参数前缀(pdf 行仅含 instanceid: LIKE '%"instanceid": 88800_%';
+  xbrl 行含 uploadInfoDetailId: LIKE '%"uploadInfoDetailId": 99900_%');
+- 台账/批次查询一律按 fake 参数或测试形态 scope 过滤 —— dev 库已有真站
+  document_pdf 批次行(2026-12-17 实证跑), 不按形态过滤会误命中;
 - 批次行按测试形态删除: 本会话新建(TIME_ADD >= _T0)或 scope n∈{1,2,3} ——
   get_or_create_batch 对同 (domain, scope) 会跨会话 ODKU 复用旧行(TIME_ADD 不变),
   仅时间窗抓不住复用行; 真站 backlog 实操 limit ≥ 20, n≤3 不会撞真站批次。
@@ -30,6 +33,7 @@ import datetime as dt
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import bindparam
 import fitz
 
 from funddm.collectors.document_pdf import validate_pdf, pdf_backlog
@@ -101,8 +105,9 @@ def _clean(engine):
     with engine.begin() as c:
         c.execute(t_bulletin.delete().where(
             t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999001, 999002, 999003, 999004])))
-        c.execute(t_raw_fetch.delete().where(
-            t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%')))
+        c.execute(t_raw_fetch.delete().where(sa.or_(
+            t_raw_fetch.c.PARAM_JSON.like('%"instanceid": 88800_%'),  # pdf 行: 仅 instanceid
+            t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%'))))  # xbrl 行
         c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN.in_(["document_pdf", "xbrl_instance"]))
                   .where(sa.or_(t_crawl_batch.c.TIME_ADD >= _T0,
                                 t_crawl_batch.c.SCOPE_JSON.in_(_TEST_SCOPES))))
@@ -142,11 +147,17 @@ def test_pdf_and_xbrl_backlog(tmp_path, monkeypatch):
     with engine.begin() as c:
         row = c.execute(sa.text("SELECT PDF_PATH, XBRL_PATH, UPLOAD_DATE FROM eid_bulletin "
                                 "WHERE UPLOAD_INFO_DETAIL_ID=:u"), {"u": 999001}).mappings().one()
-        cat = c.execute(sa.text("SELECT DOMAIN, DATA_DATE, BATCH_ID, CONTENT_SHA256, PARAM_JSON "
-                                "FROM eid_raw_fetch_catalog "
-                                "WHERE DOMAIN IN ('document_pdf','xbrl_instance') ORDER BY DOMAIN")).mappings().all()
+        cat = c.execute(sa.text("""SELECT DOMAIN, DATA_DATE, BATCH_ID, CONTENT_SHA256, PARAM_JSON
+                                FROM eid_raw_fetch_catalog
+                                WHERE DOMAIN IN ('document_pdf','xbrl_instance')
+                                AND (PARAM_JSON LIKE '%"instanceid": 88800_%'
+                                OR PARAM_JSON LIKE '%"uploadInfoDetailId": 99900_%')
+                                ORDER BY DOMAIN""")).mappings().all()
         bstat = c.execute(sa.text("SELECT DOMAIN, STATUS FROM eid_crawl_batch "
-                                  "WHERE DOMAIN IN ('document_pdf','xbrl_instance')")).mappings().all()
+                                  "WHERE DOMAIN IN ('document_pdf','xbrl_instance') "
+                                  "AND SCOPE_JSON IN :scopes")  # 排除真站批次行(dev 库已有)
+                          .bindparams(bindparam("scopes", expanding=True)),
+                          {"scopes": list(_TEST_SCOPES)}).mappings().all()
     assert row["PDF_PATH"] and "888001.pdf" in row["PDF_PATH"]
     assert row["XBRL_PATH"] and "24694989.html" in row["XBRL_PATH"]
     # 每下载文件一条 catalog 行
@@ -154,13 +165,12 @@ def test_pdf_and_xbrl_backlog(tmp_path, monkeypatch):
     assert all(r["DATA_DATE"] is not None and r["DATA_DATE"].isoformat() == "2025-10-30" for r in cat)
     assert all(r["BATCH_ID"] and r["CONTENT_SHA256"] for r in cat)
     assert {r["DOMAIN"]: r["PARAM_JSON"] for r in cat} == {
-        "document_pdf": '{"instanceid": 888001, "uploadInfoDetailId": 999001}',
+        "document_pdf": '{"instanceid": 888001}',
         "xbrl_instance": '{"instanceid": 24694989, "uploadInfoDetailId": 999001}'}
     # 批次簿记: 两域各一 DONE
     assert {r["DOMAIN"]: r["STATUS"] for r in bstat} == {"document_pdf": "DONE", "xbrl_instance": "DONE"}
     # pdf 客户端单次命中(校验一次通过, 无重下)
-    assert fc.calls == [("/fund/disclose/instance_show_pdf_id.do",
-                         {"instanceid": 888001, "uploadInfoDetailId": 999001})]
+    assert fc.calls == [("/fund/disclose/instance_show_pdf_id.do", {"instanceid": 888001})]
 
 
 def test_bad_pdf_skips(tmp_path, monkeypatch):
@@ -177,8 +187,9 @@ def test_bad_pdf_skips(tmp_path, monkeypatch):
     with engine.begin() as c:
         p = c.execute(sa.text("SELECT PDF_PATH FROM eid_bulletin WHERE UPLOAD_INFO_DETAIL_ID=:u"),
                       {"u": 999001}).scalar()
-        ncat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
-                                 "WHERE DOMAIN='document_pdf'")).scalar()
+        ncat = c.execute(sa.text("""SELECT COUNT(*) FROM eid_raw_fetch_catalog
+                                 WHERE DOMAIN='document_pdf'
+                                 AND PARAM_JSON LIKE '%"instanceid": 88800_%'""")).scalar()
     assert p is None              # 不回填
     assert ncat == 0              # 不归档不登记
     assert not (tmp_path / "document_pdf").exists()  # 不落盘
@@ -206,10 +217,14 @@ def test_mixed_rows_poison_signal(tmp_path, monkeypatch):
         pmap = {r["udid"]: r["p"] for r in c.execute(sa.text(
             "SELECT UPLOAD_INFO_DETAIL_ID udid, PDF_PATH p FROM eid_bulletin "
             "WHERE UPLOAD_INFO_DETAIL_ID IN (999001, 999002)")).mappings().all()}
-        ncat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
-                                 "WHERE DOMAIN='document_pdf'")).scalar()
+        ncat = c.execute(sa.text("""SELECT COUNT(*) FROM eid_raw_fetch_catalog
+                                 WHERE DOMAIN='document_pdf'
+                                 AND PARAM_JSON LIKE '%"instanceid": 88800_%'""")).scalar()
         b = c.execute(sa.text("SELECT STATUS, ERROR_MSG, ROWS_DONE, REQUESTS_DONE "
-                              "FROM eid_crawl_batch WHERE DOMAIN='document_pdf'")).mappings().one()
+                              "FROM eid_crawl_batch WHERE DOMAIN='document_pdf' "
+                              "AND SCOPE_JSON IN :scopes")  # 排除真站批次行(dev 库已有)
+                      .bindparams(bindparam("scopes", expanding=True)),
+                      {"scopes": list(_TEST_SCOPES)}).mappings().one()
     assert pmap[999001] and "888001.pdf" in pmap[999001]   # 好行回填
     assert pmap[999002] is None                            # 毒行不回填
     assert ncat == 1                                       # 只登记好行
@@ -244,8 +259,9 @@ def test_report_code_filter(tmp_path, monkeypatch):
     # cleanup (conditional): fixture 收尾会再跑一遍同款 _clean, 此处先行自清
     with engine.begin() as c:
         c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999003, 999004])))
-        c.execute(t_raw_fetch.delete().where(
-            t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%')))
+        c.execute(t_raw_fetch.delete().where(sa.or_(
+            t_raw_fetch.c.PARAM_JSON.like('%"instanceid": 88800_%'),  # pdf 行: 仅 instanceid
+            t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%'))))  # xbrl 行
         c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "document_pdf")
                   .where(sa.or_(t_crawl_batch.c.TIME_ADD >= _T0,
                                 t_crawl_batch.c.SCOPE_JSON.in_(_TEST_SCOPES))))

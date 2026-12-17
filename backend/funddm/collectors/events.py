@@ -98,6 +98,10 @@ def parse_recent_events(engine, client, lookback_days: int = 3, data_root: str =
                                **ev, "PARSE_NOTE": f"title={b['REPORT_NAME'][:80]}"}
                         if b["REPORT_CODE"] == "FC100050":
                             row.setdefault("CHANGE_DATE", None)
+                        if b["REPORT_CODE"] == "FC140010":
+                            # 提取器尚未产出生效日 → 显式补 None 占位: 否则 INSERT 列表缺
+                            # EFFECT_DATE, ODKU 别名 new.EFFECT_DATE 无法解析(实证 1054)
+                            row.setdefault("EFFECT_DATE", None)
                         if table is t_event_dividend:  # UK 列, DDL 默认 'ANNOUNCE', 显式提供
                             row["SOURCE_TYPE"] = "ANNOUNCE"
                         col = _SENTINEL.get(table)

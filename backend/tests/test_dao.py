@@ -87,3 +87,18 @@ def test_insert_rows_chunking(conn):
         t_fund_nav.c.EID_FUND_ID == "88")).one()
     assert float(mn) == float(mx) == 7.5  # 全部 501 行(含第二个 chunk 首行)均被 ODKU 更新
     conn.execute(t_fund_nav.delete().where(t_fund_nav.c.EID_FUND_ID == "88"))  # 条件清理,保持 dev 库整洁
+
+
+def test_upsert_row_missing_update_col_key(conn):
+    """update_cols 提及但 row 缺键 → 安全网就地补 None: INSERT 列表含该列,
+    ODKU 别名可解析(修复前 Unknown column 'new.SEVEN_DAY_YIELD' 1054 报错),
+    行落库且该列为 NULL。"""
+    conn.execute(t_fund_nav.delete().where(t_fund_nav.c.EID_FUND_ID == "88"))  # 条件删除,仅测试键
+    row = {"EID_FUND_ID": "88", "FUND_CODE": "050004", "CLASS_CODE": "2030-1030",
+           "VALUATION_DATE": "2026-12-17", "SHARE_NAV": 1.234, "TOTAL_NAV": 5.678,
+           "UPLOAD_DATE": "2026-12-17", "FETCH_ID": 1}  # 故意缺 SEVEN_DAY_YIELD 键
+    insert_rows(conn, t_fund_nav, [row], update_cols=["SHARE_NAV", "SEVEN_DAY_YIELD"])
+    got = conn.execute(select(t_fund_nav.c.SEVEN_DAY_YIELD).where(
+        t_fund_nav.c.EID_FUND_ID == "88")).fetchall()
+    assert len(got) == 1 and got[0][0] is None  # 行在库, update 缺键列落 NULL
+    conn.execute(t_fund_nav.delete().where(t_fund_nav.c.EID_FUND_ID == "88"))  # 条件清理,仅测试键

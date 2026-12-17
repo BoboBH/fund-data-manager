@@ -20,10 +20,18 @@ def insert_rows(conn, table, rows: list[dict], update_cols: list[str]) -> None:
 
     多行 VALUES 的列集取自该批首行 dict, 后续行多出的键会被 SQLAlchemy 静默丢弃、
     缺失的键会报错。故先按全部行的键并集(保持首见顺序)归一化, 缺失键补 None,
-    使列集与 chunk 边界无关。
+    使列集与 chunk 边界无关。update_cols 提及但所有行都缺的键同样就地补 None
+    (ODKU 安全网: INSERT 列表缺列时 new.列 别名无法解析, 1054)。
+    注意: 缺键补 None 会就地修改调用方传入的 row dict — 内部调用方均为
+    临时构造的 dict, 可接受。
     """
     if not rows:
         return
+    needed = set(update_cols)
+    for r in rows:
+        missing = needed - r.keys()
+        for k in missing:
+            r[k] = None  # ODKU 安全网: update 列全行缺键 → INSERT 列表缺列 → 别名解析失败
     keys: list[str] = []
     seen: set[str] = set()
     for r in rows:

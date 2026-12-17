@@ -112,3 +112,33 @@ def test_poison_announcement_skipped_window_continues():
         c.execute(t_event_dividend.delete().where(t_event_dividend.c.ANNOUNCE_DETAIL_ID == 999003))
         c.execute(t_event_manager.delete().where(t_event_manager.c.ANNOUNCE_DETAIL_ID == 999004))
         c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999003, 999004])))
+
+
+def test_fee_event_effect_date_none():
+    """FC140010 费率公告: extract_events 不产出生效日 → 组装时补 EFFECT_DATE=None。
+    修复前该键缺失使 INSERT 列表缺列, ODKU 别名 new.EFFECT_DATE 无法解析(实证 1054),
+    整公告入库失败; 修复后行正常落库。标题含"费率" → LOW 占位行 FEE_TYPE=其他。"""
+    engine = get_engine()
+    from funddm.db.models import t_event_fee
+    bull = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999005, "UPLOAD_INFO_ID": 888005,
+            "REPORT_CODE": "FC140010", "REPORT_NAME": "测试基金费率调整公告",
+            "UPLOAD_DATE": dt.date.today().isoformat()}
+    with engine.begin() as c:
+        c.execute(t_event_fee.delete().where(t_event_fee.c.ANNOUNCE_DETAIL_ID == 999005))
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID == 999005))
+        insert_rows(c, t_bulletin, [bull], ["PDF_PATH", "XBRL_PATH"])  # ODKU 列集不可为空
+
+    class C:
+        def get(self, path, params=None):
+            raise AssertionError("no download expected")
+
+    r = parse_recent_events(engine, C(), lookback_days=7)
+    assert r["status"] == "DONE" and r["events"] >= 1
+    with engine.begin() as c:
+        row = c.execute(sa.text("SELECT FEE_TYPE, CONFIDENCE, EFFECT_DATE FROM eid_event_fee "
+                                "WHERE ANNOUNCE_DETAIL_ID=999005")).mappings().one()
+    assert row["FEE_TYPE"] == "其他" and row["CONFIDENCE"] == "LOW"
+    assert row["EFFECT_DATE"] is None  # 行在库且生效日为 NULL — 修复成立的直接证据
+    with engine.begin() as c:  # cleanup: 勿在 dev 库残留假公告(真站 events-parse 会扫到)
+        c.execute(t_event_fee.delete().where(t_event_fee.c.ANNOUNCE_DETAIL_ID == 999005))
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID == 999005))

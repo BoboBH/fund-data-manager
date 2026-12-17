@@ -100,7 +100,9 @@ def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200,
     status, error = "DONE", None
     try:
         for r in rows:
-            params = {"instanceid": r["uid"], "uploadInfoDetailId": r["udid"]}
+            # 只传 instanceid——实证(2026-12-17)带 uploadInfoDetailId 会被服务端 404;
+            # 站点详情页自身的 PDF 链接也只带 instanceid
+            params = {"instanceid": r["uid"]}
             res = client.get(ENDPOINTS["pdf"], params)
             ok = validate_pdf(res.content)
             if not ok:  # 校验失败重下 1 次
