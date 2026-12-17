@@ -185,6 +185,7 @@ CREATE TABLE `eid_fund_info` (
   `CUSTODY_FEE_RATE`    DECIMAL(10,6)    NULL COMMENT '托管费年费率(%),来自详情页解析',
   `SALES_FEE_RATE`      DECIMAL(10,6)    NULL COMMENT '销售服务费年费率(%),货基/债基适用,来自详情页解析',
   `MANAGER_NAME`        VARCHAR(256)     NULL COMMENT '现任基金经理(详情页文本,多人逗号分隔)',
+  `INFO_STATUS`         VARCHAR(16)      NOT NULL DEFAULT 'SKELETON' COMMENT '信息完整度:SKELETON骨架(仅代码/简称,来自净值快照引导)/FULL已补齐(详情页解析后置为FULL)',
   `TIME_ADD`            TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '行创建时间',
   `TIME_UPDATE`         TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
   PRIMARY KEY (`ID`),
@@ -352,7 +353,7 @@ DDL 以实施期 migration 脚本为准（本节 DDL 即 migration 的蓝本）�
 | P0 | 公告索引 | advanced_search_report.do | 每自然日按 uploadDate 滚动窗口（默认近 2 个自然日，自动覆盖节假日后集中披露）；入库 `eid_bulletin` 并触发事件解析（FC100050/FC140010/FC130050/FC130060/FC200040） |
 | P0 | 披露文档 PDF | instance_show_pdf_id.do | 新索引行中全类型（FA/FB/FC）PDF 即时下载——含经理变更/费率变更等事件公告，保证 master 有据可依；下载后回填 `eid_bulletin.PDF_PATH` |
 | P1 | XBRL 实例 | instance_html_view.do | 新索引行中 tableName≠PDF 的行即时抓取；抓取后回填 `eid_bulletin.XBRL_PATH` |
-| P1 | 基金详情页 | fund_detail.do | 新基金发现时抓一次并刷新 `eid_fund_info`；周期性全刷默认关闭（可选季度任务） |
+| P1 | 基金详情页 | fund_detail.do | 引导期全量补齐 `eid_fund_info`（约 3 万只、~2 天后台跑完，断点续采）；此后新基金发现时抓一次；季度全刷默认关闭（可选） |
 | P2（暂缓） | 互认基金 / 基金公司公告 / 分红 / 托管人 | 端点普查后定 | 用户确认暂不需要（2026-12-17），仅保留框架占位 |
 
 端点普查仍然必要但范围收窄：仅对 P0/P1 端点做参数与分页行为验证；P2 域挂起，待用户需要时再普查接入。
@@ -381,6 +382,7 @@ DDL 以实施期 migration 脚本为准（本节 DDL 即 migration 的蓝本）�
 | nav_catchup | 交易日 20:25 | D-1~D-2 补漏窗口（getPublicFundJZInfoMore.do，按日期过滤），覆盖 QDII 等延迟披露 → 同上入库 |
 | bulletin_daily | 每自然日 21:35 | uploadDate∈[D-1, D] 窗口按公告类型分片 → bulletin_index/ → 解析 upsert `eid_bulletin`；新行的 PDF（FA/FB/FC 全类型）与 XBRL 实例即时抓取并回填路径；对事件类公告（FC100050/FC140010/FC130050/FC130060/FC200040）做解析入库 |
 | fund_registry_sync | 随 bulletin_daily 末尾 | 从当日快照/索引行登记新基金；新基金详情页抓取后解析刷新 `eid_fund_info` |
+| fund_info_backfill | 引导期手动启动，后台连续跑 | 遍历 `eid_fund_info` 中 INFO_STATUS=SKELETON 的基金 → fund_detail.do → 解析补齐为 FULL（~3 万只 ≈ 2 天，断点续采）；跑完后退役，之后仅新基金触发 |
 | weekly_dict | 周六 09:00 | 字典域刷新 |
 | quarterly_detail | 每季（默认关闭） | fund_detail 全量刷新（用户需要现行费率/经理快照时开启） |
 
@@ -388,9 +390,11 @@ CLI 保留手动触发与重跑入口（同任务名），以及 `--window` 参�
 
 ### 8.3 初始基线（部署时一次性，非历史回补）
 
+- **基金索引引导（bootstrap-funds，用户提议并确认）**：以部署日 D 的净值快照建立基金全集——一天快照即覆盖全市场在运作基金（~36,000 行 ≈ 122 页 ≈ 13 分钟），再并集 D-1 快照补 QDII 等延迟披露的漏（合计 ~244 请求 ≈ 25 分钟）；播种 `eid_fund_registry` + `eid_fund_info` 骨架行（EID_FUND_ID/FUND_CODE/SHORT_NAME/INFO_STATUS=SKELETON），D/D-1 净值同步入 `eid_fund_nav`。注：快照视图 fund.* 子对象多为空串，骨架仅代码+简称，其余字段靠详情页补齐
+- **基础信息补齐（fund_info_backfill）**：引导后手动启动，逐只详情页补齐（成立日/类型/管理人/托管人/费率/经理），~2 天后台完成
 - 净值：以部署日为 D，向前补 2 个交易日
 - 公告索引：以部署日前 1 个自然日为窗口起点，之后按日滚动
-- 更早的历史数据由用户 master 库覆盖（已确认），本项目不负责
+- 更早的历史数据由用户 master 库覆盖（已确认），本项目不负责；新发基金（尚无净值）经公告索引自然进入全集，已清盘基金不进增量全集（master 已覆盖）
 
 ### 8.4 预算（增量模式，按 6s/请求估算）
 
