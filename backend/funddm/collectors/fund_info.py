@@ -6,15 +6,17 @@ GET fund_detail.do → 原始 HTML 经 RawStore 落盘 → eid_raw_fetch_catalog
 ODKU 补齐 eid_fund_info(全称/成立日/托管人/经理/类型/双费率), 解析器判定
 全称或成立日命中时置 INFO_STATUS=FULL → 推进 eid_fund_registry.DETAIL_LAST_FETCH。
 
-非 200 响应: 跳过该行, 不落盘/不登记/不推进 DETAIL_LAST_FETCH(下轮重试),
-台账入批次 ERROR_MSG("non-200 skipped: fid:HTTP n", 前 10 条), 批次仍 DONE。
-扫描循环异常(如 EidFetchError — client 内部已重试 3 次)→ 批次 FAILED +
-摘要(str[:1000]), done 计数仍返回。收尾以 update_batch_cursor 写计数:
-ROWS_DONE=成功补齐数, REQUESTS_DONE=本批扫描行数; 终态写出加防护,
-finish 失败不外抛、不掩盖原结果。
+非 200 响应或行内异常(毒行): 跳过该行, 不落盘/不登记/不推进
+DETAIL_LAST_FETCH(下轮重试), 台账入批次 ERROR_MSG("skipped rows: fid:HTTP n"
+/ "fid:error: 摘要", 前 10 条), 批次仍 DONE — 单行毒行不得头阻塞整队;
+FAILED 仅留给非行级灾难(如批次结构层异常), 摘要 str[:1000], done 计数仍返回。
+收尾以 update_batch_cursor 写计数: ROWS_DONE=成功补齐数,
+REQUESTS_DONE=本批扫描行数; 终态写出加防护, finish 失败不外抛、不掩盖原结果。
 
-多页族解析仍可能 SKELETON——重扫由 DETAIL_LAST_FETCH 推进与季度全刷控制,
-冒烟期观察 "SKELETON 且 DETAIL_LAST_FETCH 非空" 计数。
+重扫口径如实: 扫描只过滤 INFO_STATUS='SKELETON'(ORDER BY ID LIMIT) — 解析仍
+SKELETON 的行(如缺成立日/全称的页族)每轮原样重扫; DETAIL_LAST_FETCH 推进
+仅是簿记, 不是重扫过滤; 季度全刷只刷新 FULL 行。冒烟期观察
+"SKELETON 且 DETAIL_LAST_FETCH 非空" 计数, 评估该类行占比。
 """
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ log = logging.getLogger("funddm.fund_info")
 
 def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200) -> int:
     """骨架基金 → 详情页抓取/落盘/登记 → 解析补齐 INFO_STATUS=FULL(全称或成立日命中)。
-    非 200 跳过不推进。返回成功补齐数。"""
+    非 200/异常行跳过不推进(台账留痕)。返回成功补齐数。"""
     store = RawStore(data_root)
     with engine.begin() as c:
         rows = c.execute(sa.text("SELECT EID_FUND_ID fid, FUND_CODE code FROM eid_fund_info "
@@ -50,37 +52,42 @@ def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200
     try:
         for r in rows:
             params = {"fundId": r["fid"], "rnd": "0.1"}
-            res = client.get(ENDPOINTS["fund_detail"], params)
-            if res.status_code != 200:
-                failures.append((r["fid"], f"HTTP {res.status_code}"))
-                continue  # 不推进 DETAIL_LAST_FETCH, 下轮重试
-            fields = parse_fund_detail(res.content.decode("utf-8", errors="replace"))
-            url = settings.base_url + ENDPOINTS["fund_detail"]
-            stored = store.save("fund_detail", f"{r['fid']}.html", res.content, meta={
-                "url": url, "params": params, "batch_id": batch["BATCH_ID"],
-                "http_status": res.status_code, "content_type": res.content_type})
-            with engine.begin() as c:
-                _register(c, batch["BATCH_ID"], "fund_detail", ENDPOINTS["fund_detail"],
-                          params, url, res, stored, dt.date.today())
-                c.execute(sa.text(
-                    "UPDATE eid_fund_info SET FULL_NAME=:f, FOUND_DATE=:d, CUSTODIAN_NAME=:c, "
-                    "MANAGER_NAME=:m, FUND_TYPE_NAME=:t, ORGAN_NAME=:o, "
-                    "MGMT_FEE_RATE=:mf, CUSTODY_FEE_RATE=:cf, "
-                    "INFO_STATUS=:s WHERE EID_FUND_ID=:fid"),
-                    {"f": fields["FULL_NAME"], "d": fields["FOUND_DATE"],
-                     "c": fields["CUSTODIAN_NAME"], "m": fields["MANAGER_NAME"],
-                     "t": fields["FUND_TYPE_NAME"], "o": fields["ORGAN_NAME"],
-                     "mf": fields["MGMT_FEE_RATE"], "cf": fields["CUSTODY_FEE_RATE"],
-                     "s": fields["INFO_STATUS"], "fid": r["fid"]})
-                c.execute(sa.text("UPDATE eid_fund_registry SET DETAIL_LAST_FETCH=:d "
-                                  "WHERE EID_FUND_ID=:fid"),
-                          {"d": dt.date.today(), "fid": r["fid"]})
+            try:  # 行级隔离: 毒行只进台账, 不中止批次(FAILED 留给非行级灾难)
+                res = client.get(ENDPOINTS["fund_detail"], params)
+                if res.status_code != 200:
+                    failures.append((r["fid"], f"HTTP {res.status_code}"))
+                    continue  # 不推进 DETAIL_LAST_FETCH, 下轮重试
+                fields = parse_fund_detail(res.content.decode("utf-8", errors="replace"))
+                url = settings.base_url + ENDPOINTS["fund_detail"]
+                stored = store.save("fund_detail", f"{r['fid']}.html", res.content, meta={
+                    "url": url, "params": params, "batch_id": batch["BATCH_ID"],
+                    "http_status": res.status_code, "content_type": res.content_type})
+                with engine.begin() as c:
+                    _register(c, batch["BATCH_ID"], "fund_detail", ENDPOINTS["fund_detail"],
+                              params, url, res, stored, dt.date.today())
+                    c.execute(sa.text(
+                        "UPDATE eid_fund_info SET FULL_NAME=:f, FOUND_DATE=:d, CUSTODIAN_NAME=:c, "
+                        "MANAGER_NAME=:m, FUND_TYPE_NAME=:t, ORGAN_NAME=:o, "
+                        "MGMT_FEE_RATE=:mf, CUSTODY_FEE_RATE=:cf, "
+                        "INFO_STATUS=:s WHERE EID_FUND_ID=:fid"),
+                        {"f": fields["FULL_NAME"], "d": fields["FOUND_DATE"],
+                         "c": fields["CUSTODIAN_NAME"], "m": fields["MANAGER_NAME"],
+                         "t": fields["FUND_TYPE_NAME"], "o": fields["ORGAN_NAME"],
+                         "mf": fields["MGMT_FEE_RATE"], "cf": fields["CUSTODY_FEE_RATE"],
+                         "s": fields["INFO_STATUS"], "fid": r["fid"]})
+                    c.execute(sa.text("UPDATE eid_fund_registry SET DETAIL_LAST_FETCH=:d "
+                                      "WHERE EID_FUND_ID=:fid"),
+                              {"d": dt.date.today(), "fid": r["fid"]})
+            except Exception as e:  # noqa: BLE001 — 单行失败(网络层已重试过), 隔离留痕
+                failures.append((r["fid"], f"error: {e}"))
+                log.exception("row fund %s failed, skipped", r["fid"])
+                continue
             done += 1
-    except Exception as e:  # noqa: BLE001 — EidFetchError 等, 网络层已重试过, 中止本批
+    except Exception as e:  # noqa: BLE001 — 非行级灾难(结构层), 中止本批
         status, error = "FAILED", str(e)[:1000]
         log.exception("fund_info_backlog aborted, batch %s", batch["BATCH_ID"])
-    if failures and status == "DONE":  # 非 200 台账; FAILED 时异常摘要优先
-        note = "non-200 skipped: " + "; ".join(f"{fid}:{msg}" for fid, msg in failures[:10])
+    if failures and status == "DONE":  # 台账(均带 fid); FAILED 时异常摘要优先
+        note = "skipped rows: " + "; ".join(f"{fid}:{msg}" for fid, msg in failures[:10])
         error = ((error + "; ") if error else "") + note
         error = error[:1000] if error else None
     try:  # 终态写出: 计数 + 状态; 失败不外抛、不掩盖原结果

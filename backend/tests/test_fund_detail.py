@@ -6,8 +6,8 @@
 - fund_info_backlog 全链路: SKELETON 扫描 → 详情页抓取 → RawStore 落盘
   → catalog 登记 → eid_fund_info 补齐置 FULL → registry DETAIL_LAST_FETCH 推进
   → 批次 DONE。
-- 非 200: 跳过不推进(INFO_STATUS 保持 SKELETON, 不登记不落盘),
-  台账入批次 ERROR_MSG("non-200 skipped"), 批次仍 DONE。
+- 非 200/行内异常: 跳过不推进(INFO_STATUS 保持 SKELETON, 不登记不落盘),
+  台账入批次 ERROR_MSG("skipped rows: fid:..."), 批次仍 DONE(毒行隔离不头阻塞)。
 - 真实 fixture(157KB fund_detail.html)锚定: 真页标签系(基金名称/基金类别/
   基金合同生效日期)经别名链并入解析器 — 断言按实测抽取值钉死(词表回归哨兵)。
   该页 基金合同生效日期 值为空、无经理/费率栏 → 此三字段留 None 属预期。
@@ -41,7 +41,8 @@ HTML = """
 
 FID, CODE = "88", "050004"  # dev 库现有 SKELETON 行(博时精选混合)
 RESET_COLS = ["FULL_NAME", "FOUND_DATE", "CUSTODIAN_NAME", "MANAGER_NAME",
-              "FUND_TYPE_NAME", "MGMT_FEE_RATE", "CUSTODY_FEE_RATE", "INFO_STATUS"]
+              "FUND_TYPE_NAME", "ORGAN_NAME", "MGMT_FEE_RATE", "CUSTODY_FEE_RATE",
+              "INFO_STATUS"]
 
 
 def test_parse_fields():
@@ -78,6 +79,18 @@ def test_real_fixture_extraction():
     assert f["MGMT_FEE_RATE"] is None and f["CUSTODY_FEE_RATE"] is None
 
 
+def test_poison_cells_safe():
+    """毒值单元格硬化: 中文日期('2004年06月22日'[:10] 是坏 DATE, 会炸 MySQL)
+    与多小数点费率('1.2.3' 炸 float)均归 None 而非异常; 混合串中的 ISO 日期仍可抽。"""
+    f = parse_fund_detail("<table><tr><td>基金成立日期</td><td>2004年06月22日</td></tr></table>")
+    assert f["FOUND_DATE"] is None
+    g = parse_fund_detail("<table><tr><td>管理费率</td><td>1.2.3%（每年）</td></tr></table>")
+    assert g["MGMT_FEE_RATE"] is None
+    h = parse_fund_detail("<table><tr><td>成立日期</td><td>成立于 2004-06-22（北京）</td></tr>"
+                          "<tr><td>托管费率</td><td>0.25%（每年）</td></tr></table>")
+    assert h["FOUND_DATE"] == "2004-06-22" and h["CUSTODY_FEE_RATE"] == 0.25
+
+
 class R:
     def __init__(self, content, status=200):
         self.content = content
@@ -96,6 +109,19 @@ class FakeClient:
     def get(self, path, params=None):
         self.calls.append((path, dict(params)))
         return self.by_fid[params["fundId"]]
+
+
+class BoomClient(FakeClient):
+    """对指定 fundId 抛异常, 模拟行级毒行(网络层已重试过的硬失败)。"""
+
+    def __init__(self, by_fid, boom_fid):
+        super().__init__(by_fid)
+        self.boom_fid = boom_fid
+
+    def get(self, path, params=None):
+        if params["fundId"] == self.boom_fid:
+            raise RuntimeError("boom: simulated row failure")
+        return super().get(path, params)
 
 
 @pytest.fixture
@@ -128,8 +154,9 @@ def _clean(engine):
                                       "SHORT_NAME": "博时精选混合", "INFO_STATUS": "SKELETON",
                                       "FULL_NAME": None, "FOUND_DATE": None,
                                       "CUSTODIAN_NAME": None, "MANAGER_NAME": None,
-                                      "FUND_TYPE_NAME": None, "MGMT_FEE_RATE": None,
-                                      "CUSTODY_FEE_RATE": None}], RESET_COLS)
+                                      "FUND_TYPE_NAME": None, "ORGAN_NAME": None,
+                                      "MGMT_FEE_RATE": None, "CUSTODY_FEE_RATE": None}],
+                    RESET_COLS)
         # registry 行保障(dev 库已有, 幂等); DETAIL_LAST_FETCH 归零以验证采集推进
         insert_rows(c, t_fund_registry, [{"EID_FUND_ID": FID, "FUND_CODE": CODE,
                                           "FUND_NAME": "博时精选混合",
@@ -190,3 +217,38 @@ def test_non200_skips_and_reports(tmp_path, solo_skeleton):
     assert reg is None and ncat == 0  # 不登记不推进
     assert b["STATUS"] == "DONE" and b["ERROR_MSG"] and "404" in b["ERROR_MSG"]
     assert b["ROWS_DONE"] == 0 and b["REQUESTS_DONE"] == 1
+
+
+def test_row_error_isolated(tmp_path, solo_skeleton):
+    """行级毒行隔离: 单行抛异常只进台账('skipped rows: fid:error: ...'), 好行照常
+    补齐, 批次仍 DONE — 毒行不得头阻塞 ORDER BY ID 整队。"""
+    engine = get_engine()
+    _clean(engine)
+    POISON = "99999999"  # 专用毒行 id, 终finally按条件删除(清理纪律)
+    try:
+        with engine.begin() as c:
+            insert_rows(c, t_fund_info, [{"EID_FUND_ID": POISON, "FUND_CODE": "999999",
+                                          "SHORT_NAME": "poison", "INFO_STATUS": "SKELETON"}],
+                        ["SHORT_NAME"])  # 空 update_cols 会被 SQLAlchemy 拒绝
+        fc = BoomClient({FID: R(HTML.encode("utf-8"))}, boom_fid=POISON)
+        n = fund_info_backlog(engine, fc, str(tmp_path),
+                              type("S", (), {"base_url": BASE})(), limit=10)
+        assert n == 1  # 好行不受毒行牵连
+        with engine.begin() as c:
+            st = c.execute(sa.text("SELECT INFO_STATUS FROM eid_fund_info "
+                                   "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()
+            poison_st = c.execute(sa.text("SELECT INFO_STATUS FROM eid_fund_info "
+                                          "WHERE EID_FUND_ID=:f"), {"f": POISON}).scalar()
+            ncat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
+                                     "WHERE DOMAIN='fund_detail'")).scalar()
+            b = c.execute(sa.text("SELECT STATUS, ERROR_MSG, ROWS_DONE, REQUESTS_DONE "
+                                  "FROM eid_crawl_batch WHERE DOMAIN='fund_detail'")).mappings().one()
+        assert st == "FULL"
+        assert poison_st == "SKELETON"  # 毒行不推进, 下轮重试
+        assert ncat == 1  # 只登记好行
+        assert b["STATUS"] == "DONE"
+        assert b["ERROR_MSG"] and "error:" in b["ERROR_MSG"] and POISON in b["ERROR_MSG"]
+        assert b["ROWS_DONE"] == 1 and b["REQUESTS_DONE"] == 2
+    finally:
+        with engine.begin() as c:
+            c.execute(t_fund_info.delete().where(t_fund_info.c.EID_FUND_ID == POISON))
