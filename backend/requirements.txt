@@ -1,0 +1,8 @@
+requests>=2.31
+responses>=0.25
+PyMySQL>=1.1
+SQLAlchemy>=2.0
+alembic>=1.13
+PyYAML>=6.0
+PyMuPDF>=1.24
+pytest>=8.0
