@@ -12,7 +12,8 @@ def bootstrap_funds(engine, client, store, settings, dates: list[str]) -> dict:
                                    settings=settings, mode="snapshot")
         r = col.run_with_date(d)
         if r["status"] != "DONE":
-            stats.update(status="FAILED", error=f"{d}: {r.get('error')}")
+            stats.update(status="FAILED",
+                         error=f"{d}: status={r.get('status')} error={r.get('error')}")
             break
         stats["dates_done"] += 1
         log.info("bootstrap %s done: %s", d, r)

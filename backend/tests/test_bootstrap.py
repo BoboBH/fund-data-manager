@@ -35,8 +35,12 @@ def test_bootstrap_seeds_universe(tmp_path):
     stats = bootstrap_funds(engine=engine, client=FakeClient(FIXTURE), store=RawStore(str(tmp_path)),
                             settings=S, dates=["2026-12-16", "2026-12-15"])
     assert stats == {"dates_done": 2, "status": "DONE", "error": None}
+    ids = list(IDS)
+    cond = ", ".join(f":i{n}" for n in range(len(ids)))
+    binds = {f"i{n}": v for n, v in enumerate(ids)}
     with engine.begin() as c:
-        # 两个日期批次; 同 fixture 幂等 → fund 行仍为 9
+        # 两个日期批次; 同 fixture 幂等 → fund 行仍为 9(按 fixture ids 作用域计数,勿全表)
         batches = c.execute(sa.text("SELECT COUNT(*) FROM eid_crawl_batch WHERE DOMAIN='nav_snapshot'")).scalar()
-        info_n = c.execute(sa.text("SELECT COUNT(*) FROM eid_fund_info")).scalar()
+        info_n = c.execute(sa.text(f"SELECT COUNT(*) FROM eid_fund_info WHERE EID_FUND_ID IN ({cond})"),
+                           binds).scalar()
     assert batches == 2 and info_n == 9

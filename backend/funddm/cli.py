@@ -1,5 +1,7 @@
 """funddm CLI。真站操作只允许人工执行；测试不打真站。"""
 import argparse
+import datetime as dt
+import sys
 from funddm.config import get_settings
 from funddm.db.engine import get_engine
 from funddm.coord.ratelimit import LocalRateLimiter
@@ -32,6 +34,12 @@ def main():
     p1.add_argument("--dates", nargs="+", required=True,
                     help="快照日期 YYYY-MM-DD，如最近交易日与前一交易日")
     args = ap.parse_args()
+    # --dates 先验格式, 拼写错误在发出首个节流真站请求前即退出
+    for d in args.dates:
+        try:
+            dt.datetime.strptime(d, "%Y-%m-%d")
+        except ValueError:
+            ap.error(f"--dates 无效日期 {d!r}，期望 YYYY-MM-DD")
     s, engine, client, store = make_runtime()
     log = get_logger()
     if args.cmd == "bootstrap-funds":
@@ -40,6 +48,8 @@ def main():
                                 dates=args.dates)
         log.info("bootstrap result: %s", stats)
         print(stats)
+    # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码
+    sys.exit(0 if stats.get("status") == "DONE" else 1)
 
 if __name__ == "__main__":
     main()
