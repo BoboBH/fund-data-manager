@@ -1,0 +1,2148 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN">
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<meta name="viewport" content="initial-scale=1, maximum-scale=1">
+		<meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+		<title>公募基金-资本市场统一信息披露平台</title>
+
+        <link rel="stylesheet" href="../css_new/bootstrap.css">
+        <link rel="stylesheet" href="../css_new/lib.css">
+        <link rel="stylesheet" href="../css_new/style.css">
+                <link rel="stylesheet" href="../css_new/index.css"/>
+        <link rel="stylesheet" href="../css_new/top.css"/>
+        <link rel="stylesheet" href="../css_new/menu.css">
+        <link rel="stylesheet" href="../css_new/foot.css"/>
+        <link rel="stylesheet" href="../scripts/datatables/1.10.0/jquery.dataTables.min.css">
+        <link rel="stylesheet" href="../css/base.css">
+
+        <script type="text/javascript" src="../js_new/jquery-1.9.1.js"></script>
+        <script type="text/javascript" src="../js_new/bootstrap.min.js"></script>
+        <script type="text/javascript" src="../js_new/pop-up.js" ></script>
+        <script type="text/javascript" src="../scripts/My97DatePicker/WdatePicker.js"></script>
+        <script type="text/javascript" src="../scripts/datatables/1.10.0/jquery.dataTables.min.js"></script>
+
+        <!-- 业务 js -->
+        <script type="text/javascript" src="../js_new/index.js"></script>
+        <style type="text/css">
+            .m-table3 {
+                margin: 10px 10px;
+            }
+
+            .m-table3 td {
+                color: black;
+                /*width: 20%;*/
+            }
+
+            .er_right table, td {
+                font-size: 12px
+            }
+
+            .er_right a {
+                color: #4e4d4d;
+                text-decoration: none;
+            }
+
+            .er_right a:visited {
+                font-size: 12px;
+                color: #4e4d4d;
+                text-decoration: none;
+            }
+
+            .er_right a:hover {
+                font-size: 12px;
+                color: rgb(255, 111, 24);
+                text-decoration: none;
+            }
+
+            .er_right a:active {
+                font-size: 12px;
+                color: #4e4d4d;
+                text-decoration: none;
+            }
+
+            .title_tu {
+                font-size: 22px;
+                color: #000000;
+                line-height: 35px;
+                font-weight: bold;
+            }
+        </style>
+	</head>
+
+	<body>
+    <!--弹出框开始-->
+    <div id="mask" class ="mask"></div>
+    <div id="dialog" class="dialog" minheight="326" minwidth="38">
+        <div id="dlg_top" class="dlg_top">
+<!--            <img class="dlg_logo" src="images/ico_logo.png"/>-->
+            <label class="dlg_title">基金实施分红等事项的特别说明</label>
+        </div>
+        <div class="dlg_content">
+            <label style="display:inline-block; margin:1px;line-height:30px;">
+                <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                    <tr>
+                        <td class="Contentbox">
+                            <div id="con_one_1">
+                                <div class="news_height m-notice-dlg container-dlg">
+                                    <table class="m-table3" cellspacing="10">
+                                        <tr>
+                                            <td width="15%" align="left">基金名称</td>
+                                            <td id="fh_fundName" width="30%" align="left"></td>
+                                        </tr>
+                                        <tr>
+                                            <td width="20%" align="left">基金代码</td>
+                                            <td id="fh_fundCode" width="30%" align="left"></td>
+                                        </tr>
+                                        <tr class="fenji_set">
+                                            <td width="15%" align="left">场内除息日</td>
+                                            <td id="changnei" width="65%" align="left"></td>
+                                        </tr>
+                                        <tr class="fenji_set">
+                                            <td width="15%" align="left">场外除息日</td>
+                                            <td id="changwai" width="65%" align="left"></td>
+                                        </tr>
+                                        <tr class="fenji_set">
+                                            <td width="15%" align="left">分红金额</td>
+                                            <td id="fenhongjinE" width="65%" align="left"></td>
+                                        </tr>
+                                        <tr>
+                                            <td width="40%" align="left">其他事项说明</td>
+                                            <td width="60%" align="left">
+                                                <textarea id="specialPoint" cols="45" rows="1" readonly style="margin-bottom: 1px; width: 400px;height: 52px"></textarea></td>
+                                        </tr>
+                                        <tr>
+                                            <td width="40%" align="left">净值公告备注</td>
+                                            <td width="60%" align="left">
+                                            <textarea id="remark" cols="45" rows="5" readonly style="margin-top: 1px;width: 400px;height: 70px" align="center"></textarea></td>
+                                        </tr>
+                                    </table>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                </table>
+            </label>
+        </div>
+        <div class="dlg_bottom">
+            <input class="dlg_btn_close btn_close" type="button" value="关闭"/>
+        </div>
+    </div>
+    <!--弹出框结束-->
+    <!-- 顶部开始 -->
+		<div class="header">
+		    <div style="height: 30px"></div>
+		    <div class="head-box">
+		        <div class="head-logo">
+		            <a href="http://eid.csrc.gov.cn/"><img src="../images_new/logo_new.png" alt=""></a>
+		        </div>
+		    </div>
+		</div>
+		
+		<!--------------------------------------以上banner条！-------------------------------------------->
+		<div class="topmenu">
+			<ul class="menutop" style="margin:0 auto;z-index: 999;width: 1110px">
+				<li class="company">
+					<a href="/" class="a_company">首页</a>
+				</li>
+				<li class="company">
+					<a class="a_company">IPO公司</a>
+					<div class="menuA">
+						<a href="/ipo/1010/index.html">沪市</a>
+						<a href="/ipo/1017/index.html">深市</a>
+					</div>
+				</li>
+				<li class="company">
+					<a class="a_company">上市公司</a>
+
+					<div class="menuA">
+						<a href="/1011/index.html">沪市</a>
+						<a href="/1018/index.html">深市</a>
+						<a href="/1026/index.html">北交所</a>
+					</div>
+				</li>
+				<!--<li><a href="/1012/index.html">非上市公众公司</a></li>-->
+				<li class="company">
+					<a class="a_company">非上市公众公司</a>
+
+					<div class="menuA">
+						<a href="/nlpc/1012/index.html">挂牌公司</a>
+						<a href="/nlpc/1023/index.html">非挂牌公司</a>
+						<a href="/nlpc/1024/index.html">两网及退市公司</a>
+
+					</div>
+				</li>
+
+				<li class="company">
+					<a href="/fund/disclose/index.html" class="a_company">公募基金</a>
+				</li>
+				<li class="company">
+					<a class="a_company">债券</a>
+
+					<div class="menuA">
+						<a href="/1015/index.html">沪市</a>
+						<a href="/1020/index.html">深市</a>
+					</div>
+				</li>
+				<li class="company">
+					<a href="/201810/index.html"  class="a_company"  style="background: none">中介机构</a>
+				</li>
+			</ul>
+		</div>
+		<!--------------------------------------以上菜单栏！------------------------------------------>
+    <!-- 顶部结束 -->
+
+    <!-- 主体内容开始 -->
+    <div id="bd">
+        <div class="container">
+            <div class="row">
+                <!-- 导航栏 -->
+			    <div style="margin: 15px auto;font-size: 14px"><img src="../images_new/location.png" alt="">
+			        <a href="/" target="_self">首页</a>
+			        &gt;
+			        <a href="index.html" id="second_label">公募基金</a>
+					<span id="second_arrow">&gt;</span>
+					<a id="third_label">基金详情</a>
+			    </div>
+                <!-- 左侧菜单栏 -->
+                <div id="menu" class="menu" style="position: relative">
+                    <img src="../images_new/er_left_tbg.png" alt="">
+                    <span style="z-index: 999;display: block;position: absolute;top: 5px;left: 20px;color: white!important;font-size: 22px">
+   						<a id="mainPageLink" style="color: white" onclick="initPage()">公募基金</a>
+	  				</span>
+                    <h3 style="margin-top: -20px" class="g-tit2-1 on">
+                        <img src="../images_new/nav_one.jpg" alt=""><a>公募基金</a>
+                    </h3>
+                    <ul class="ulmenu1">
+                        <li><a id="netInfoLink" onclick="initPage('public_net_value')" class="v1">净值信息</a></li>
+                        <li><a id="publicAfficheLink" onclick="initPage('public_affiche')" class="v1">公告信息</a></li>
+                        <li><a id="publicContentLink" onclick="initPage('public_content')" class="v1">主体信息</a></li>
+                    </ul>
+                    <h3 style="margin-top: -5px" class="g-tit2-1">
+                        <img src="../images_new/nav_one.jpg" alt=""><a>互认基金</a>
+                    </h3>
+                    <ul class="ulmenu1">
+                        <li><a id="mutualAfficheLink" onclick="initPage('mutual_affiche')" class="v1">公告信息</a></li>
+                        <li><a id="mutualContentLink" onclick="initPage('mutual_content')" class="v1">主体信息</a></li>
+                    </ul>
+                    <h3 style="margin-top: -5px" class="g-tit2-1">
+                        <img src="../images_new/nav_one.jpg" alt=""><a>基金XBRL专区</a>
+                    </h3>
+                    <ul class="ulmenu1">
+                        <li><a id="xbrlAfficheLink" onclick="initPage('xbrl_affiche')" class="v1">XBRL公告</a></li>
+                        <li><a onclick="initPage('xbrl_standard')" class="v1">XBRL分类标准框架</a></li>
+                    </ul>
+   <!--                 <h3 style="margin-top: -5px" class="g-tit2-1">
+                        <img src="../images_new/nav_one.jpg" alt=""><a>联系我们</a>
+                    </h3>
+                    <ul class="ulmenu1">
+                        <li><a id="contact_us" onclick="initPage('show_contact_info')" class="v1">联系我们</a></li>
+                    </ul>-->
+                </div>
+                <!-- 右侧内容 -->
+                <div class="er_right" id="main">
+                    <table width="100%" border="0" align="center" cellpadding="0" cellspacing="0">
+                        <tr>
+                            <td valign="top">
+                                <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                    <tr>
+                                        <td class="title_tu" align="center">
+										光大阳光现金宝货币(863001)
+                                             存续期已截止
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td align="center">&nbsp;</td>
+                                    </tr>
+                                </table>
+                                <a name="section1"></a>
+                                <div class="space_div"></div>
+                                <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                    <tr>
+                                        <td style="color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                            <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                <tr>
+                                                    <td style="padding-left:15px;font-size:16px;text-align: left;">
+                                                        基金概况
+                                                    </td>
+                                                    <td width="20">
+
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td class="Contentbox">
+                                            <div id="con_one_1">
+                                                <div class="news_height m-notice">
+                                                    <table class="m-table3 remove_border">
+                                                        <tr>
+                                                            <td align="left" width="16%">基金名称</td>
+                                                            <td width="36%" align="left" id="sp_fundName" value=光大阳光现金宝货币型集合资产管理计划>光大阳光现金宝货币型集合资产管理计划</td>
+                                                            <td align="left" width="15%">基金代码</td>
+                                                            <td width="33%" align="left" id="sp_fundCode" value=863001>863001</td>
+                                                        </tr>
+                                                        <tr>
+                                                            <td align="left">基金运作方式</td>
+                                                            <td align="left">开放式</td>
+                                                            <td align="left">基金类别</td>
+                                                            <td align="left">货币型</td>
+                                                        </tr>
+                                                        <tr>
+                                                            <td align="left">基金管理人</td>
+                                                            <td align="left">光大保德信基金管理有限公司</td>
+                                                            <td align="left">基金托管人</td>
+                                                            <td align="left">中国证券登记结算有限责任公司</td>
+                                                        </tr>
+                                                        <tr>
+                                                            <td align="left">基金合同生效日期</td>
+                                                    <td  align="left"></td>
+                                                            <td width="20%" align="left">基金合同存续期截止日</td>
+                                                    <td  align="left"></td>
+                                                        </tr>
+			                                            <tr >
+                                                            <td align="left">基金变更类型</td>
+                                                            <td align="left">转型变更</td>
+
+                                                            <td width="20%" align="left">转型后基金代码</td>
+                                                            <td align="left">025515</td>
+                                                        </tr>
+		                                                <tr>
+                                                            <td align="left">转型日期</td>
+                                                            <td align="left">2025-12-01</td>
+                                                        </tr>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </table>
+
+                                <a name="section6"></a>
+                                <div class="space_div">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0"
+                                           style="margin-top:10px;">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">
+                                                            募集信息
+                                                        </td>
+                                                        <td width="70" class="more">
+                                                            <a 
+                                                               href="advanced_search.html?queryType=1&reportType=FA&fundCode=863001">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td valign="top" class="Contentbox">
+                                                <div id="con_one_2">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1309001" target="_blank">
+																 光大阳光现金宝货币
+                                                                 ：2025基金合同更新
+		                                                           	&nbsp;&nbsp;&nbsp;</a>
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-06-30
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1309000" target="_blank">
+																 光大阳光现金宝货币
+                                                                 ：2025招募说明书更新
+		                                                           	&nbsp;&nbsp;&nbsp;</a>
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-06-30
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1203225" target="_blank">
+																 光大阳光现金宝货币
+                                                                 ：2024基金合同更新
+		                                                           	&nbsp;&nbsp;&nbsp;</a>
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2024-12-25
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1203224" target="_blank">
+																 光大阳光现金宝货币
+                                                                 ：2024招募说明书更新
+		                                                           	&nbsp;&nbsp;&nbsp;</a>
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2024-12-25
+                                                </td>
+                                            </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+
+
+
+                                <a name="section2"></a>
+                                <div id="isShowClassification" class="space_div" style="display:block">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">
+                                                            净值日报
+                                                        </td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_daily.do?reportType=FB040&fundCode=863001">
+                                                                <!-- <a style="font-weight: bold;" href="advanced_search.html?queryType=1&reportType=FB040&fundCode=863001"> -->
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+	                                           <td align="center" class="vertical-align">每万份基金已实现收益</td>
+	                                           <td align="center" class="vertical-align">7日年化收益率</td>
+	                                           <td align="center" class="vertical-align">基金资产净值</td>
+	                                           <td align="center" class="vertical-align">基金份额净值</td>
+	                                           <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                           <td  align="center" class="vertical-align">备注</td>
+	                                          </tr>
+	                                                <tr style="background-color: #fff;">
+		                                                <td align="center">2025-11-30</td>
+		                                                <td align="center">0.2395</td>
+		                                                <td align="center">0.7160%</td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                            <td align="center"></td>
+	                                                <tr style="background-color: #f3f3f3;">
+		                                                <td align="center">2025-11-28</td>
+		                                                <td align="center">0.2993</td>
+		                                                <td align="center">0.7640%</td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                            <td align="center"></td>
+	                                                <tr style="background-color: #fff;">
+		                                                <td align="center">2025-11-27</td>
+		                                                <td align="center">0.3426</td>
+		                                                <td align="center">0.7900%</td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                            <td align="center"></td>
+	                                                <tr style="background-color: #f3f3f3;">
+		                                                <td align="center">2025-11-26</td>
+		                                                <td align="center">0.1686</td>
+		                                                <td align="center">0.7310%</td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                            <td align="center"></td>
+	                                                <tr style="background-color: #fff;">
+		                                                <td align="center">2025-11-25</td>
+		                                                <td align="center">0.1541</td>
+		                                                <td align="center">0.7160%</td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                        <td align="center"></td>
+                                                            <td align="center"></td>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification1" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1010">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification2" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1020">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification3" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1040">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification4" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1050">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification5" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1060">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification6" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1070">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification7" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1080">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification8" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1090">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification9" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1100">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification10" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1110">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification11" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1120">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification12" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1130">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification13" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1140">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification14" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1150">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification15" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1160">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification16" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1170">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification17" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1180">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification18" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1190">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification19" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1200">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification20" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1210">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification21" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1220">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification22" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1230">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification23" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1240">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification24" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1250">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification25" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1260">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <div id="isShowClassification26" class="space_div" style="display:none">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">净值日报()</td>
+                                                        <td width="70" class="more">
+                                                            <a target="_blank"
+                                                               href="../disclose/list_net_classification.do?reportType=FB040&fundCode=863001&classification=2030-1270">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="Contentbox">
+                                                <div id="con_one_1">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+                                                        <tr class="add_cellspace"
+                                                            style="background-color:  rgb(221, 221, 221);">
+                                                            <td align="center" class="vertical-align">估值日期</td>
+                                                        <td align="center" class="vertical-align">每万份基金已实现收益</td>
+                                                        <td align="center" class="vertical-align">7日年化收益率</td>
+                                                        <td align="center" class="vertical-align">基金资产净值</td>
+                                                        <td align="center" class="vertical-align">基金份额净值</td>
+                                                        <td align="center" class="vertical-align">基金份额累计净值</td>
+	                                            		<td align="center" class="vertical-align">备注</td>
+                                                    </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                                <a name="section3"></a>
+                                <div class="space_div">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">
+                                                            季度报告
+                                                        </td>
+                                                        <td width="70" class="more">
+                                                            <a 
+                                                               href="advanced_search.html?queryType=1&reportType=FB030&fundCode=863001">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td valign="top" class="Contentbox">
+                                                <div id="con_one_2">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3 ">
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1383878" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2025第三季度报告
+			                                                   	</a>
+                                                </td>
+                                                <td align="center">
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-10-30
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1314283" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2025第二季度报告
+			                                                   	</a>
+                                                </td>
+                                                <td align="center">
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-07-21
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1273473" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2025第一季度报告
+			                                                   	</a>
+                                                </td>
+                                                <td align="center">
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-04-22
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1212377" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2024第四季度报告
+			                                                   	</a>
+                                                </td>
+                                                <td align="center">
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-01-22
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+			                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1170856" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2024第三季度报告
+			                                                   	</a>
+                                                </td>
+                                                <td align="center">
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2024-10-25
+                                                </td>
+                                            </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+
+                                <a name="section4"></a>
+                                <div class="space_div" style="height:0;line-height:0px;"></div>
+                                <table width="100%" cellspacing="0" cellpadding="0">
+                                    <tr>
+                                        <td>
+                                            <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                                <tr>
+                                                    <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                        <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                            <tr>
+                                                                <td style="padding-left:15px;font-size:16px;text-align: left;">
+                                                                    中期/年度报告
+                                                                </td>
+                                                                <td width="70" class="more">
+                                                                    <a 
+                                                                       href="advanced_search.html?queryType=1&reportType=FB010&fundCode=863001">
+                                                                        更多
+                                                                    </a>
+
+                                                                </td>
+                                                            </tr>
+                                                        </table>
+                                                    </td>
+                                                </tr>
+                                                <tr valign="top">
+                                                    <td class="Contentbox">
+                                                        <div class="news_height m-notice">
+                                                            <table class="m-table3">
+	                                                <tr style="background-color: #fff;">
+                                                    <td width="70%" height="23" align="left">
+                                                        <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+                                                                        <a href="../disclose/instance_show_pdf_id.do?instanceid=1338405" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2025中期报告
+				                                                	</a>
+
+                                                    </td>
+                                                    <td width="20%" align="right" style="padding-right:10px;">
+														2025-08-29
+                                                    </td>
+                                                </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                    <td width="70%" height="23" align="left">
+                                                        <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+                                                                        <a href="../disclose/instance_show_pdf_id.do?instanceid=1251505" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2024年度报告
+				                                                	</a>
+
+                                                    </td>
+                                                    <td width="20%" align="right" style="padding-right:10px;">
+														2025-03-31
+                                                    </td>
+                                                </tr>
+	                                                <tr style="background-color: #fff;">
+                                                    <td width="70%" height="23" align="left">
+                                                        <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+                                                                        <a href="../disclose/instance_show_pdf_id.do?instanceid=1141748" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2024中期报告
+				                                                	</a>
+
+                                                    </td>
+                                                    <td width="20%" align="right" style="padding-right:10px;">
+														2024-08-30
+                                                    </td>
+                                                </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                    <td width="70%" height="23" align="left">
+                                                        <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+                                                                        <a href="../disclose/instance_show_pdf_id.do?instanceid=1049988" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2023年度报告
+				                                                	</a>
+
+                                                    </td>
+                                                    <td width="20%" align="right" style="padding-right:10px;">
+														2024-03-29
+                                                    </td>
+                                                </tr>
+	                                                <tr style="background-color: #fff;">
+                                                    <td width="70%" height="23" align="left">
+                                                        <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+                                                                        <a href="../disclose/instance_show_pdf_id.do?instanceid=961968" target="_blank">
+																光大阳光现金宝货币
+                                                                ：2023中期报告
+				                                                	</a>
+
+                                                    </td>
+                                                    <td width="20%" align="right" style="padding-right:10px;">
+														2023-08-31
+                                                    </td>
+                                                </tr>
+                                                            </table>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                        <td/>
+                                    </tr>
+                                </table>
+
+
+
+
+
+                                <a name="section5"></a>
+                                <div class="space_div">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">
+                                                            临时公告
+                                                        </td>
+                                                        <td width="70" class="more">
+                                                            <a 
+                                                               href="advanced_search.html?queryType=1&reportType=FC&fundCode=863001">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td valign="top" class="Contentbox">
+                                                <div id="con_one_2">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1397007" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划管理费调整及恢复的公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-11-28
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1393555" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划收益支付公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-11-26
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1393084" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划管理费调整及恢复的公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-11-24
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1392600" target="_blank">
+																		  关于光大阳光现金宝货币型集合资产管理计划表决结果暨决议生效的公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-11-22
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1389497" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划管理费调整及恢复的公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-11-17
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1387009" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划管理费调整及恢复的公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-11-10
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1384803" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划管理费调整及恢复的公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-11-03
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1378660" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划管理费调整及恢复的公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-10-27
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1369940" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划收益支付公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-10-27
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+					                                                            <a href="../disclose/instance_show_pdf_id.do?instanceid=1367218" target="_blank">
+																		  光大阳光现金宝货币型集合资产管理计划管理费调整及恢复的公告
+                                                                          			                                                		        &nbsp;&nbsp;&nbsp;
+																	    </a>
+
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2025-10-20
+                                                </td>
+                                            </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+
+                                <a name="section7"></a>
+                                <div class="space_div">
+                                    <table class="table_width" border="0" align="left" cellpadding="0" cellspacing="0">
+                                        <tr>
+                                            <td style="background-color: #e2e5ea; color: #666; height: 35px; width:100%; line-height: 35px; font-size: 14px;">
+                                                <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                                                    <tr>
+                                                        <td style="padding-left:15px;font-size:16px;text-align: left;">
+                                                            基金管理人公告
+                                                        </td>
+                                                        <td width="70" class="more">
+
+                                                            <a id="fundCompany_a"
+                                                             href="advanced_search_comp.html?queryType=1&code=50360000&compShortName=光大保德信">
+                                                                更多
+                                                            </a>
+
+                                                        </td>
+                                                    </tr>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td valign="top" class="Contentbox">
+                                                <div id="con_one_2">
+                                                    <div class="news_height m-notice">
+                                                        <table class="m-table3">
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+				                                            		<a href="../disclose/instance_show_pdf_id.do?instanceid=1631199" target="_blank">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+													光大保德信基金管理有限公司关于旗下部分基金增设T类基金份额并修改基金合同等法律文件的公告
+                                                                                                               </a>
+                                                </td>
+                                                <td align="center">
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2026-11-30
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+				                                            		<a href="../disclose/instance_show_pdf_id.do?instanceid=1614161" target="_blank">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+													光大保德信基金管理有限公司关于旗下部分基金调整业绩比较基准并修订基金合同等法律文件的公告
+                                                                                                               </a>
+                                                </td>
+                                                <td align="center">
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2026-10-30
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+				                                            		<a href="../disclose/instance_show_pdf_id.do?instanceid=1556337" target="_blank">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+													光大保德信基金管理有限公司关于旗下部分基金调整业绩比较基准并修订基金合同等法律文件的公告
+                                                                                                               </a>
+                                                </td>
+                                                <td align="center">
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2026-08-21
+                                                </td>
+                                            </tr>
+	                                               <tr style="background-color: #f3f3f3;">
+                                                <td width="70%" height="23" align="left">
+				                                            		<a href="../disclose/instance_show_pdf_id.do?instanceid=1518949" target="_blank">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+													光大保德信基金管理有限公司关于调整旗下部分基金持有的停牌股票估值方法的提示性公告
+                                                                                                               </a>
+                                                </td>
+                                                <td align="center">
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2026-07-01
+                                                </td>
+                                            </tr>
+	                                                <tr style="background-color: #fff;">
+                                                <td width="70%" height="23" align="left">
+				                                            		<a href="../disclose/instance_show_pdf_id.do?instanceid=1502395" target="_blank">
+                                                    <img src="../images/disclose/icon3.gif" width="10" height="6"/>
+													光大保德信基金管理有限公司关于终止中证金牛（北京）基金销售有限公司办理本公司旗下基金销售业务的公告
+                                                                                                               </a>
+                                                </td>
+                                                <td align="center">
+                                                </td>
+                                                <td width="20%" align="right" style="padding-right:10px;">
+													2026-06-06
+                                                </td>
+                                            </tr>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </div>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- 主体内容结束 -->
+
+    <script type="text/javascript">
+var dailyReportClassification = '0';
+var operationTypeCode = '6030-1020';
+var fundCompany_a = document.getElementById("fundCompany_a");
+fundCompany_a.href = "advanced_search_comp.html?queryType=1&code=50360000&reportType=FC&compShortName=" + encodeURI('光大保德信');
+
+function isShowClassification(){
+     for(let i =1; i<= dailyReportClassification; i++){
+         document.getElementById("isShowClassification" + i).style.display = "block";
+     }
+}
+
+
+function getDividendInfo2(uploadDetailId,thisLevel,thisName,thisCode){
+
+    var  fundName=$("#sp_fundName").attr("value");
+    var  fundCode=$("#sp_fundCode").attr("value");
+    url = 'getDividendInfo.do?uploadDetailId=';
+    url += uploadDetailId;
+    url += '&fundName=' + fundName;
+    url += '&fundCode=' + fundCode;
+    url += '&thisLevel=' + thisLevel;
+    url += '&thisName=' + thisName;
+    url += '&thisCode=' + thisCode;
+    window.open(url,'基金实施分红等事项的特别说明','height=200, width=400, top=0,left=0, toolbar=no, menubar=no, scrollbars=no, resizable=no,location=no, status=no');
+}
+
+function getDividendInfo(uploadDetailId, thisLevel, thisName, thisCode){
+    var  fundName=$("#sp_fundName").attr("value");
+    var  fundCode=$("#sp_fundCode").attr("value");
+    url = 'getDividendInfo.do?uploadDetailId=';
+    url += uploadDetailId;
+    url += '&fundName=' + fundName;
+    url += '&fundCode=' + fundCode;
+    url += '&thisLevel=' + thisLevel;
+    url += '&thisName=' + thisName;
+    url += '&thisCode=' + thisCode;
+    $.ajax({
+        url: "getDividendInfo.do",
+        type: "post",
+        data: {uploadDetailId:uploadDetailId,fundName:fundName,fundCode:fundCode,thisLevel:thisLevel,thisName:thisName,thisCode:thisCode},
+        dataType: "json",
+        success: function(data){
+/*            if(data.beizhu != null && data.beizhu != ""){
+                document.getElementById("remark").innerText=data.remark;
+            }*/
+            // var isFenji1 = data.isFenji;
+            // const isFenji2 = data.isFenji;
+            document.getElementById("fh_fundName").innerText=data.fundName;
+            document.getElementById("fh_fundCode").innerText=data.fundCode;
+            document.getElementById("remark").innerText=data.specialPoint.remark;
+            document.getElementById("specialPoint").innerText=data.specialPoint.specialPoint;
+            if (data.isFenji == "true"){
+                $('.fenji_set').hide();
+                document.getElementById("specialPoint").style.height="72px";
+                document.getElementById("remark").style.height="122px";
+            } else {
+                $('.fenji_set').show()
+                document.getElementById("specialPoint").style.height="52px";
+                document.getElementById("remark").style.height="72px";
+                document.getElementById("fenhongjinE").innerText=data.specialPoint.fenhongjinE;
+                document.getElementById("changnei").innerText=data.specialPoint.changnei;
+                document.getElementById("changwai").innerText=data.specialPoint.changwai;
+            }
+
+            $("#dialog").show();
+            $('.mask').show();
+        },
+        error: function(data) {
+            alert("净值备注数据暂未生成，请稍后再试！");
+        }
+    });
+}
+
+function gotBeizhu(uploadDetailId){
+    window.open("daily_beizhu.html?uploadDetailId=" + uploadDetailId, '基金净值公告备注', 'height=300, width=500, top=0,left=0, toolbar=no, menubar=no, scrollbars=no, resizable=no,location=no, status=no');
+}
+
+isShowClassification();
+</script>
+
+    <!-- 底部开始 -->
+<div class="foot">
+    <footer class="globalFooter">
+        <div class="links"><a title="" target="_self" href=""></a></div>
+        <div id="portal-footer-logout">
+            <div class="foot-head">
+                <div class="footcont-left">
+                    <p>
+                        <span>相关链接：</span>
+                        <a href="http://www.gov.cn/"><img src="../images_new/gh_f.png" class="foot-icon">中国政府网</a>
+                    </p>
+                </div>
+                <div class="footcont-right">
+                    <select name="--相关机构--" class="k105" onchange="javascript:window.open(this.options[this.selectedIndex].value);this.selectedIndex=0">
+                        <option value="/csrc/c100225/common_list.shtml">行业相关网站</option>
+                        <option value="http://www.investor.org.cn/">中国投资者网</option>
+                        <option value="http://www.csisc.cn/">中国资本市场标准网</option>
+                    </select>
+                    <div class="zfndbb">
+                        <a target="_blank" href="http://www.csrc.gov.cn/csrc/c105799/common_list.shtml">
+                            <img src="../images_new/footer_zf.png">
+                            <h1>政府网站年度报表</h1>
+                        </a>
+                    </div>
+                </div>
+                <div class="clear"></div>
+            </div>
+            <div class="footerContent" style="width: 1110px;">
+                <div class="bottomFooter">
+                    <div class="leftInfo">
+                        <div class="lineInfo"><span>主办单位：中国证券监督管理委员会</span><span>版权所有：中国证券监督管理委员会</span></div>
+                        <div class="lineInfo"><span>网站识别码：bm56000001</span><a href="//beian.miit.gov.cn" target="_blank">京ICP备
+                            05035542号</a><a href="//www.beian.gov.cn/portal/registerSystemInfo?recordcode=11040102700080" target="_blank"><img src="../images_new/gaba.png" alt="" style="margin-right: 5px;" border="0">京公网安备
+                            11040102700080号</a></div>
+                        <div><span><a href="javascript:void(0)" onclick="download_guide();return false;">基金信息披露义务人业务办理指引（点击下载）</a></span></div>
+                    </div>
+                    <div class="rightInfo">
+                    	<a href="http://www.csrc.gov.cn/csrc/c100025/c1003151/content.shtml" target="_blank">联系我们</a>
+                    	<span>|</span><a href="http://www.csrc.gov.cn/csrc/c100227/c1362477/content.shtml" target="_blank">法律声明</a>
+                    	<a href="//bszs.conac.cn/sitename?method=show&amp;id=07D000F9927315F5E053022819ACAB12" target="_blank"><img src="../images_new/red.png" alt="" id="imgConac" hspace="0" border="0" vspace="0"></a>
+                    	<script id="_jiucuo_" sitecode="bm56000001"  src="../js_new/jiucuo.js"></script>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </footer>
+</div>
+    <!-- 底部结束 -->
+	</body>
+	</html>

@@ -1,0 +1,40 @@
+import json, pathlib
+from funddm.eid.parsers import (parse_nav_page, nav_rows_to_db,
+                                parse_bulletin_page, bulletin_row_to_db, extract_report_codes)
+
+FIX = pathlib.Path(__file__).parent / "fixtures"
+
+def load(name):
+    return json.loads((FIX / name).read_text(encoding="utf-8"))
+
+def test_parse_nav_page_from_probe():
+    payload = load("daily_nav.json")
+    total, rows = parse_nav_page(payload)
+    assert total == 36481 and len(rows) == 20
+
+def test_nav_rows_to_db_shape():
+    _, rows = parse_nav_page(load("daily_nav.json"))
+    nav, funds, registry = nav_rows_to_db(rows, source_batch_id="B1", fetch_id=1)
+    r0 = nav[0]
+    assert {"EID_FUND_ID","FUND_CODE","CLASS_CODE","VALUATION_DATE","SHARE_NAV","TOTAL_NAV",
+            "ASSET_NAV","GAIN_PER","GAIN_PER_WAN","SEVEN_DAY_YIELD","UPLOAD_DATE","FETCH_ID"} <= set(r0)
+    assert r0["CLASS_CODE"]  # 来自 classification.code，非空
+    assert r0["FETCH_ID"] == 1
+    f0 = funds[0]
+    assert f0["INFO_STATUS"] == "SKELETON" and f0["FUND_CODE"]
+    assert registry[0]["SOURCE_DOMAIN"] == "nav_snapshot" and registry[0]["SOURCE_BATCH_ID"] == "B1"
+
+def test_parse_bulletin_page_from_probe():
+    payload = load("affiche_q3.json")
+    total, rows = parse_bulletin_page(payload)
+    assert total == 12999 and len(rows) == 20
+    db = bulletin_row_to_db(rows[0], fetch_id=9)
+    assert db["UPLOAD_INFO_DETAIL_ID"] == 1428975
+    assert db["REPORT_CODE"] == "FB030030" and db["TABLE_NAME"] == "PDF"
+    assert db["UPLOAD_DATE"] == "2025-10-30" and db["CORRECTIONS_NUM"] == 0
+    assert db["XBRL_INSTANCE_ID"] is None  # PDF 行无 idStr
+
+def test_extract_report_codes_leaf_only():
+    codes = extract_report_codes(load("search_dict.json"))
+    assert "FB030030" in codes and "FB030" not in codes and "FB" not in codes
+    assert len(codes) > 80  # 实测探针样本含 84 个叶子类型码（8 位，如 FB030030）
