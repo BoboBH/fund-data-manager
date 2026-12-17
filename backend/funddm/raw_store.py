@@ -22,10 +22,11 @@ class RawStore:
         """
         # 路径逃逸防护：relkey 可能内嵌远程派生字符串（公告编码等），
         # pathlib 不拒绝 ".." 组件，必须在 mkdir/写盘前校验。
-        if not domain or domain in (".", "..") or "/" in domain or "\\" in domain:
+        # 冒号一并拒绝：Windows 盘符相对路径(C:evil)/ADS(名:流) 均借此逃逸。
+        if not domain or domain in (".", "..") or "/" in domain or "\\" in domain or ":" in domain:
             raise ValueError(f"illegal domain: {domain!r}")
         parts = relkey.replace("\\", "/").split("/")
-        if not parts or any(p in ("", ".", "..") for p in parts):
+        if not parts or any(p in ("", ".", "..") or ":" in p for p in parts):
             raise ValueError(f"illegal relkey: {relkey!r}")
         data_path = self.root / domain / relkey
         data_path.parent.mkdir(parents=True, exist_ok=True)

@@ -8,7 +8,7 @@ import logging
 from sqlalchemy import func, select
 from sqlalchemy.dialects.mysql import insert
 
-from funddm.db.models import t_crawl_batch
+from funddm.db.models import t_crawl_batch, t_endpoint_health
 
 log = logging.getLogger("funddm.dao")
 
@@ -104,3 +104,37 @@ def finish_batch(conn, batch_id: str, status: str, error: str | None = None) -> 
         error = error[:1000]
     conn.execute(t_crawl_batch.update().where(t_crawl_batch.c.BATCH_ID == batch_id).values(
         STATUS=status, FINISHED_AT=dt.datetime.now(), ERROR_MSG=error))
+
+
+def record_health(conn, domain: str, endpoint: str, ok: bool, note: str | None) -> None:
+    """端点健康簿记：成功清零失败计数；失败按 30s→5m→30m 梯度设 BACKOFF_UNTIL。"""
+    now = dt.datetime.now()
+    row = conn.execute(select(t_endpoint_health).where(
+        t_endpoint_health.c.DOMAIN == domain,
+        t_endpoint_health.c.ENDPOINT == endpoint)).mappings().first()
+    if ok:
+        fails = 0
+        values = {"LAST_SUCCESS_AT": now, "CONSECUTIVE_FAILURES": 0, "BACKOFF_UNTIL": None,
+                  "NOTES": (note or "")[:500]}
+    else:
+        fails = (row["CONSECUTIVE_FAILURES"] if row else 0) + 1
+        ladder = [30, 300, 1800]
+        values = {"LAST_FAILURE_AT": now, "CONSECUTIVE_FAILURES": fails,
+                  "BACKOFF_UNTIL": now + dt.timedelta(seconds=ladder[min(fails, 3) - 1]),
+                  "NOTES": (note or "")[:500]}
+    if row:
+        conn.execute(t_endpoint_health.update().where(
+            t_endpoint_health.c.ID == row["ID"]).values(**values))
+    else:
+        conn.execute(insert(t_endpoint_health).values(
+            DOMAIN=domain, ENDPOINT=endpoint, **values))
+
+
+def is_backed_off(engine, domain: str, endpoint: str) -> bool:
+    from funddm.db.engine import get_engine
+    eng = engine or get_engine()
+    with eng.connect() as conn:
+        until = conn.execute(select(t_endpoint_health.c.BACKOFF_UNTIL).where(
+            t_endpoint_health.c.DOMAIN == domain,
+            t_endpoint_health.c.ENDPOINT == endpoint)).scalar()
+    return bool(until and until > dt.datetime.now())

@@ -26,6 +26,8 @@ def test_reject_relkey_traversal(tmp_path):
     store = RawStore(str(tmp_path))
     with pytest.raises(ValueError):
         store.save("document_pdf", "../evil.txt", b"x", {})
+    with pytest.raises(ValueError):
+        store.save("document_pdf", "C:\\evil.txt", b"x", {})  # 盘符/ADS 冒号同样拒绝
     assert list(tmp_path.iterdir()) == []
 
 def test_reject_domain_traversal(tmp_path):
