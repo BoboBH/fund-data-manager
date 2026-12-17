@@ -165,7 +165,7 @@ data/raw/
 | ETL_STATUS | VARCHAR(16) NOT NULL DEFAULT 'PENDING' | 下游消费状态：PENDING/PROCESSED（由用户 ETL 回写，本项目只置初始值） |
 | ETL_PROCESSED_AT | TIMESTAMP NULL | 下游标记处理完成的时间（用户 ETL 回写） |
 
-UK：`(DOMAIN, PARAM_SHA256, BATCH_ID)`；普通键：BATCH_ID、CONTENT_SHA256、RAW_PATH 前缀、`(DATA_DATE)`、`(ETL_STATUS)`。
+UK：`(DOMAIN, PARAM_SHA256, BATCH_ID)`；普通键：BATCH_ID、CONTENT_SHA256、`(DOMAIN, DATA_DATE)` 联合（ETL 主查询路径，实施时以此替代原单列 DATA_DATE 索引）、`(ETL_STATUS)`。
 > 说明：同一批次内重试更新同行；跨批次刷新（如字典每周刷）自然产生新行，历史留痕即审计。
 > 下游对接契约（用户确认）：ETL 通过 `DATA_DATE` 或 `TIME_UPDATE` 发现增量，处理完成后回写 `ETL_STATUS='PROCESSED'`；本项目不生成额外 manifest 文件。
 
