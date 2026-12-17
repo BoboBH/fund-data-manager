@@ -170,9 +170,9 @@ def test_backlog_updates(tmp_path, solo_skeleton):
     engine = get_engine()
     _clean(engine)
     fc = FakeClient({FID: R(HTML.encode("utf-8"))})
-    n = fund_info_backlog(engine, fc, str(tmp_path),
+    r = fund_info_backlog(engine, fc, str(tmp_path),
                           type("S", (), {"base_url": BASE})(), limit=10)
-    assert n == 1
+    assert r["done"] == 1 and r["status"] == "DONE"
     assert fc.calls == [("/fund/disclose/fund_detail.do",
                          {"fundId": FID, "rnd": "0.1"})]
     assert (tmp_path / "fund_detail" / f"{FID}.html").exists()  # 原始 HTML 落盘
@@ -201,9 +201,10 @@ def test_non200_skips_and_reports(tmp_path, solo_skeleton):
     engine = get_engine()
     _clean(engine)
     fc = FakeClient({FID: R(b"<html>404</html>", status=404)})
-    n = fund_info_backlog(engine, fc, str(tmp_path),
+    r = fund_info_backlog(engine, fc, str(tmp_path),
                           type("S", (), {"base_url": BASE})(), limit=10)
-    assert n == 0
+    assert r["done"] == 0 and r["status"] == "DONE"
+    assert r["error"] and "404" in r["error"]  # 台账随 stats 穿透
     with engine.begin() as c:
         st = c.execute(sa.text("SELECT INFO_STATUS FROM eid_fund_info "
                                "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()
@@ -231,9 +232,9 @@ def test_row_error_isolated(tmp_path, solo_skeleton):
                                           "SHORT_NAME": "poison", "INFO_STATUS": "SKELETON"}],
                         ["SHORT_NAME"])  # 空 update_cols 会被 SQLAlchemy 拒绝
         fc = BoomClient({FID: R(HTML.encode("utf-8"))}, boom_fid=POISON)
-        n = fund_info_backlog(engine, fc, str(tmp_path),
+        r = fund_info_backlog(engine, fc, str(tmp_path),
                               type("S", (), {"base_url": BASE})(), limit=10)
-        assert n == 1  # 好行不受毒行牵连
+        assert r["done"] == 1 and r["status"] == "DONE"  # 好行不受毒行牵连
         with engine.begin() as c:
             st = c.execute(sa.text("SELECT INFO_STATUS FROM eid_fund_info "
                                    "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()

@@ -67,9 +67,11 @@ def _register(conn, batch_id: str, domain: str, endpoint: str, params: dict,
         META_PATH=stored.meta_path))
 
 
-def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200) -> int:
+def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200) -> dict:
     """扫描待下载公告(TABLE_NAME='PDF' 且 PDF_PATH 空且 UPLOAD_INFO_ID 非空),
-    下载→三重校验→归档→登记→回填。返回成功归档数。"""
+    下载→三重校验→归档→登记→回填。返回 stats dict:
+    {"status": DONE|FAILED, "done": 归档数, "error": 摘要} — 中途异常批次
+    FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
     store = RawStore(data_root)
     with engine.begin() as c:
         rows = c.execute(sa.text(
@@ -77,7 +79,7 @@ def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200) -> i
             "FROM eid_bulletin WHERE TABLE_NAME='PDF' AND PDF_PATH IS NULL "
             "AND UPLOAD_INFO_ID IS NOT NULL ORDER BY ID LIMIT :l"), {"l": limit}).mappings().all()
     if not rows:
-        return 0
+        return {"status": "DONE", "done": 0, "error": None}
     with engine.begin() as c:
         batch = get_or_create_batch(c, "document_pdf", {"mode": "pending", "n": len(rows)})
     done = 0
@@ -119,4 +121,4 @@ def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200) -> i
                 finish_batch(c, batch["BATCH_ID"], status, error)
         except Exception:  # noqa: BLE001
             log.exception("finish failed for batch %s", batch["BATCH_ID"])
-    return done
+    return {"status": status, "done": done, "error": error}

@@ -34,16 +34,18 @@ from funddm.raw_store import RawStore
 log = logging.getLogger("funddm.fund_info")
 
 
-def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200) -> int:
+def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200) -> dict:
     """骨架基金 → 详情页抓取/落盘/登记 → 解析补齐 INFO_STATUS=FULL(全称或成立日命中)。
-    非 200/异常行跳过不推进(台账留痕)。返回成功补齐数。"""
+    非 200/异常行跳过不推进(台账留痕)。返回 stats dict:
+    {"status": DONE|FAILED, "done": 补齐数, "error": 摘要} — 中途异常批次
+    FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
     store = RawStore(data_root)
     with engine.begin() as c:
         rows = c.execute(sa.text("SELECT EID_FUND_ID fid, FUND_CODE code FROM eid_fund_info "
                                  "WHERE INFO_STATUS='SKELETON' ORDER BY ID LIMIT :l"),
                          {"l": limit}).mappings().all()
     if not rows:
-        return 0
+        return {"status": "DONE", "done": 0, "error": None}
     with engine.begin() as c:
         batch = get_or_create_batch(c, "fund_detail", {"mode": "skeleton", "n": len(rows)})
     done = 0
@@ -97,4 +99,4 @@ def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200
             finish_batch(c, batch["BATCH_ID"], status, error)
     except Exception:  # noqa: BLE001
         log.exception("finish failed for batch %s", batch["BATCH_ID"])
-    return done
+    return {"status": status, "done": done, "error": error}

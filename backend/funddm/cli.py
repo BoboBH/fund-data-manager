@@ -63,16 +63,13 @@ def main():
                                        start_date=args.start, end_date=args.end).run()
     elif args.cmd == "pdf-backlog":
         from funddm.collectors.document_pdf import pdf_backlog
-        done = pdf_backlog(engine, client, s.data_root, s, limit=args.limit)
-        stats = {"status": "DONE", "done": done}
+        stats = pdf_backlog(engine, client, s.data_root, s, limit=args.limit)
     elif args.cmd == "xbrl-backlog":
         from funddm.collectors.xbrl_instance import xbrl_backlog
-        done = xbrl_backlog(engine, client, s.data_root, s, limit=args.limit)
-        stats = {"status": "DONE", "done": done}
+        stats = xbrl_backlog(engine, client, s.data_root, s, limit=args.limit)
     elif args.cmd == "fund-info-backfill":
         from funddm.collectors.fund_info import fund_info_backlog
-        done = fund_info_backlog(engine, client, s.data_root, s, limit=args.limit)
-        stats = {"status": "DONE", "done": done}
+        stats = fund_info_backlog(engine, client, s.data_root, s, limit=args.limit)
     elif args.cmd == "events-parse":
         from funddm.collectors.events import parse_recent_events
         stats = parse_recent_events(engine, client, lookback_days=args.lookback, data_root=s.data_root)

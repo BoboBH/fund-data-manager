@@ -67,7 +67,48 @@ def test_dividend_sentinel_date():
     with engine.begin() as c:
         row = c.execute(sa.text("SELECT EX_DATE, DIVIDEND_TYPE, CONFIDENCE FROM eid_event_dividend "
                                 "WHERE ANNOUNCE_DETAIL_ID=999002")).mappings().one()
-    assert row["EX_DATE"] is not None and row["DIVIDEND_TYPE"] == "CASH"
+    assert row["EX_DATE"] == dt.date(1000, 1, 1)  # Date 列回读为 date; 哨兵占位精确到值
+    assert row["DIVIDEND_TYPE"] == "CASH"
     with engine.begin() as c:  # cleanup
         c.execute(t_event_dividend.delete().where(t_event_dividend.c.ANNOUNCE_DETAIL_ID == 999002))
         c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID == 999002))
+
+
+def test_poison_announcement_skipped_window_continues():
+    """毒公告排首(FUND_ID=None → EID_FUND_ID NOT NULL 违例)不头阻塞窗口:
+    status 仍 DONE, failed 台账记 (udid, 摘要), 后续好公告照常入库。
+    (毒公告的 DELETE 与 INSERT 同事务 → 回滚后不残留半行; 公告索引行本身
+     已入库不回滚 — 与真站链路一致, 公告行由 bulletin-daily 负责。)"""
+    engine = get_engine()
+    from funddm.db.models import t_event_dividend
+    poison = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999003, "UPLOAD_INFO_ID": 888003,
+              "FUND_ID": None, "REPORT_CODE": "FC130050",
+              "REPORT_NAME": "测试基金分红公告(毒)", "UPLOAD_DATE": dt.date.today().isoformat()}
+    good = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999004, "UPLOAD_INFO_ID": 888004,
+            "REPORT_NAME": "测试基金基金经理变更公告B", "UPLOAD_DATE": dt.date.today().isoformat()}
+    with engine.begin() as c:  # 预清理: 毒公告的索引行会持久入库, 上轮残留必须先清
+        c.execute(t_event_dividend.delete().where(t_event_dividend.c.ANNOUNCE_DETAIL_ID == 999003))
+        c.execute(t_event_manager.delete().where(t_event_manager.c.ANNOUNCE_DETAIL_ID == 999004))
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999003, 999004])))
+        insert_rows(c, t_bulletin, [poison, good], ["PDF_PATH", "XBRL_PATH"])
+
+    class C:
+        def get(self, path, params=None):
+            raise AssertionError("no download expected")
+
+    r = parse_recent_events(engine, C(), lookback_days=7)
+    assert r["status"] == "DONE" and r["events"] >= 1
+    assert len(r["failed"]) == 1
+    uid, msg = r["failed"][0]
+    assert uid == 999003 and msg and "EID_FUND_ID" in msg  # NOT NULL 违例摘要留痕
+    with engine.begin() as c:
+        m = c.execute(sa.text("SELECT CONFIDENCE FROM eid_event_manager "
+                              "WHERE ANNOUNCE_DETAIL_ID=999004")).mappings().all()
+        d = c.execute(sa.text("SELECT COUNT(*) FROM eid_event_dividend "
+                              "WHERE ANNOUNCE_DETAIL_ID=999003")).scalar()
+    assert m and m[0]["CONFIDENCE"] == "LOW"  # 好公告(毒公告之后)正常入库
+    assert d == 0  # 毒公告事件行回滚无残留
+    with engine.begin() as c:  # cleanup(含毒公告的 dividend 行与索引行)
+        c.execute(t_event_dividend.delete().where(t_event_dividend.c.ANNOUNCE_DETAIL_ID == 999003))
+        c.execute(t_event_manager.delete().where(t_event_manager.c.ANNOUNCE_DETAIL_ID == 999004))
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999003, 999004])))

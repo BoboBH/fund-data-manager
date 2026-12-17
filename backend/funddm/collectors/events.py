@@ -48,18 +48,17 @@ _UPDATES = {
 _SENTINEL = {t_event_dividend: "EX_DATE", t_event_split: "EFFECT_DATE"}
 
 
-def _pdf_text(data_root: str, pdf_path: str | None) -> str | None:
+def _pdf_text(data_root: str, udid, pdf_path: str | None) -> str | None:
     """本地已归档 PDF → 全文文本; 缺文件/解析失败返回 None(标题规则兜底)。"""
     if not pdf_path:
         return None
     p = Path(data_root) / pdf_path
     if not p.exists():
+        log.warning("pdf missing for bulletin %s: %s", udid, pdf_path)
         return None
     try:
-        doc = fitz.open(str(p))
-        text = "\n".join(pg.get_text() for pg in doc)
-        doc.close()
-        return text
+        with fitz.open(str(p)) as doc:
+            return "\n".join(pg.get_text() for pg in doc)
     except Exception:  # noqa: BLE001
         log.exception("pdf text extract fail %s", pdf_path)
         return None
@@ -68,6 +67,9 @@ def _pdf_text(data_root: str, pdf_path: str | None) -> str | None:
 def parse_recent_events(engine, client, lookback_days: int = 3, data_root: str = "./data/raw") -> dict:
     """扫描近期事件类公告 → 标题+PDF文本提取 → 按公告先删后插(幂等刷新,置信度升级不残留旧行)。
 
+    毒公告隔离: 单公告解析/入库异常不中止窗口 — 记 stats["failed"]
+    ((UPLOAD_INFO_DETAIL_ID, 摘要[:200]) 台账)后继续后续公告, 事件无
+    eid_crawl_batch 行, failed 清单即运维信号。status 仅在整体灾难时 FAILED。
     client 按基线签名保留(当前实现只读本地已归档 PDF, 不发起下载; 无 PDF 时走标题规则)。
     """
     since = (dt.date.today() - dt.timedelta(days=lookback_days)).isoformat()
@@ -79,29 +81,36 @@ def parse_recent_events(engine, client, lookback_days: int = 3, data_root: str =
             .bindparams(bindparam("codes", expanding=True)),
             {"codes": list(EVENT_CODES), "since": since}).mappings().all()
     n = 0
+    failed: list[tuple[int, str]] = []  # 毒公告台账 (udid, 摘要)
     status, error = "DONE", None
     try:
         for b in rows:
-            text = _pdf_text(data_root, b["PDF_PATH"])
-            events = extract_events(b["REPORT_CODE"], b["REPORT_NAME"], text)
-            table = _TABLES[b["REPORT_CODE"]]
-            with engine.begin() as c:
-                c.execute(sa.text(f"DELETE FROM {table.name} WHERE ANNOUNCE_DETAIL_ID=:a"),
-                          {"a": b["udid"]})
-                for ev in events:
-                    row = {"ANNOUNCE_DETAIL_ID": b["udid"], "EID_FUND_ID": b["FUND_ID"],
-                           "FUND_CODE": b["FUND_CODE"], "FUND_SHORT_NAME": b["FUND_SHORT_NAME"],
-                           **ev, "PARSE_NOTE": f"title={b['REPORT_NAME'][:80]}"}
-                    if b["REPORT_CODE"] == "FC100050":
-                        row.setdefault("CHANGE_DATE", None)
-                    if table is t_event_dividend:  # UK 列, DDL 默认 'ANNOUNCE', 显式提供
-                        row["SOURCE_TYPE"] = "ANNOUNCE"
-                    for col in (_SENTINEL.get(table),):
+            try:
+                text = _pdf_text(data_root, b["udid"], b["PDF_PATH"])
+                events = extract_events(b["REPORT_CODE"], b["REPORT_NAME"], text)
+                table = _TABLES[b["REPORT_CODE"]]
+                with engine.begin() as c:
+                    c.execute(sa.text(f"DELETE FROM {table.name} WHERE ANNOUNCE_DETAIL_ID=:a"),
+                              {"a": b["udid"]})
+                    for ev in events:
+                        row = {"ANNOUNCE_DETAIL_ID": b["udid"], "EID_FUND_ID": b["FUND_ID"],
+                               "FUND_CODE": b["FUND_CODE"], "FUND_SHORT_NAME": b["FUND_SHORT_NAME"],
+                               **ev, "PARSE_NOTE": f"title={b['REPORT_NAME'][:80]}"}
+                        if b["REPORT_CODE"] == "FC100050":
+                            row.setdefault("CHANGE_DATE", None)
+                        if table is t_event_dividend:  # UK 列, DDL 默认 'ANNOUNCE', 显式提供
+                            row["SOURCE_TYPE"] = "ANNOUNCE"
+                        col = _SENTINEL.get(table)
                         if col and row.get(col) in (None, ""):
                             row[col] = "1000-01-01"  # 未解析到日期的占位(DDL约定)
-                    insert_rows(c, table, [row], _UPDATES[table])
-                    n += 1
-    except Exception as e:  # noqa: BLE001 — 单公告事务已回滚, 整批中止置 FAILED
+                        insert_rows(c, table, [row], _UPDATES[table])
+            except Exception as e:  # noqa: BLE001 — 毒公告: 本公告事务已回滚, 窗口继续
+                failed.append((b["udid"], str(e)[:200]))
+                log.exception("announcement %s parse failed, skipped", b["udid"])
+                continue
+            n += len(events)
+    except Exception as e:  # noqa: BLE001 — 循环外整体灾难(如库连接彻底中断), 置 FAILED
         status, error = "FAILED", str(e)[:1000]
         log.exception("events parse aborted")
-    return {"status": status, "error": error, "announcements": len(rows), "events": n}
+    return {"status": status, "error": error, "announcements": len(rows), "events": n,
+            "failed": failed}

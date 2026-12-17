@@ -91,9 +91,10 @@ def test_pdf_and_xbrl_backlog(tmp_path, monkeypatch):
         insert_rows(c, t_bulletin, [BULL], ["PDF_PATH", "XBRL_PATH"])
     fc = FakeClient(_tiny_pdf())          # xbrl 用独立实例, 故 fc.calls 只含 pdf 请求
     s = type("S", (), {"base_url": BASE})()
-    n1 = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
-    n2 = xbrl_backlog(engine, FakeClient(HTML), str(tmp_path), s, limit=10)
-    assert n1 == 1 and n2 == 1
+    r1 = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
+    r2 = xbrl_backlog(engine, FakeClient(HTML), str(tmp_path), s, limit=10)
+    assert r1["status"] == "DONE" and r2["status"] == "DONE"
+    assert r1["done"] == 1 and r2["done"] == 1
     # 归档文件真实落盘
     assert (tmp_path / "document_pdf" / "888001.pdf").exists()
     assert (tmp_path / "xbrl_instance" / "24694989.html").exists()
@@ -130,8 +131,8 @@ def test_bad_pdf_skips(tmp_path, monkeypatch):
         insert_rows(c, t_bulletin, [BULL], ["PDF_PATH", "XBRL_PATH"])
     fc = FakeClient(b"%PDF-garbage")  # 魔数对但仅 12B, 阈值 100 下校验必败
     s = type("S", (), {"base_url": BASE})()
-    n = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
-    assert n == 0 and len(fc.calls) == 2  # 重下 1 次后放弃
+    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
+    assert r["done"] == 0 and r["status"] == "DONE" and len(fc.calls) == 2  # 重下 1 次后放弃
     with engine.begin() as c:
         p = c.execute(sa.text("SELECT PDF_PATH FROM eid_bulletin WHERE UPLOAD_INFO_DETAIL_ID=:u"),
                       {"u": 999001}).scalar()
@@ -157,8 +158,9 @@ def test_mixed_rows_poison_signal(tmp_path, monkeypatch):
         insert_rows(c, t_bulletin, [BULL, BULL2], ["PDF_PATH", "XBRL_PATH"])
     fc = FakeClient({888001: _tiny_pdf(), 888002: b"%PDF-garbage"})  # 888002 仅 12B < 100 必败
     s = type("S", (), {"base_url": BASE})()
-    n = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
-    assert n == 1
+    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
+    assert r["done"] == 1 and r["status"] == "DONE"
+    assert r["error"] and "invalid docs skipped" in r["error"]  # 毒行台账随 stats 穿透
     with engine.begin() as c:
         pmap = {r["udid"]: r["p"] for r in c.execute(sa.text(
             "SELECT UPLOAD_INFO_DETAIL_ID udid, PDF_PATH p FROM eid_bulletin "

@@ -79,13 +79,34 @@ $PY -m funddm.cli fund-info-backfill --limit 20
 
 ## 运维查询
 
-异常页/毒行信号（批次 DONE 但有台账告警，提示需人工补查，`ERROR_MSG` 含明细）：
+断档补采：events-parse / bulletin 窗口断档后，直接用 `--lookback N`（覆盖已入库窗口）
+或同 `--start/--end` 窗口重跑即可 — 事件表按公告先删后插、公告表 ODKU 幂等，
+重跑不产生重复行。注意事件表 `TIME_ADD/TIME_UPDATE` 会随每次重跑重置（先删后插），
+**下游必须以 `ANNOUNCE_DETAIL_ID` 判新，勿用 `TIME_ADD`**。
+
+异常页/毒行信号（批次 DONE 但有台账告警，提示需人工补查，`ERROR_MSG` 含明细；
+events-parse 无批次行，毒公告台账在 CLI 输出 stats 的 `failed` 清单里）：
 
 ```sql
 SELECT BATCH_ID, DOMAIN, STATUS, ERROR_MSG, ROWS_DONE, REQUESTS_DONE
 FROM eid_crawl_batch
 WHERE STATUS='DONE' AND ERROR_MSG IS NOT NULL;
 ```
+
+已归档但未产出事件行的公告（解析遗漏人工排查入口；以 FC100050 为例，
+其余四码同型：FC140010→eid_event_fee，FC130050/FC130060→eid_event_dividend，
+FC200040→eid_event_split）：
+
+```sql
+SELECT b.UPLOAD_INFO_DETAIL_ID, b.REPORT_NAME, b.PDF_PATH
+FROM eid_bulletin b
+LEFT JOIN eid_event_manager m ON m.ANNOUNCE_DETAIL_ID = b.UPLOAD_INFO_DETAIL_ID
+WHERE b.REPORT_CODE='FC100050' AND b.PDF_PATH IS NOT NULL
+  AND m.ANNOUNCE_DETAIL_ID IS NULL;
+```
+
+（此查询也会列出标题无事件信号的公告 — extractors 规则未命中属正常占位，
+结合 `CONFIDENCE='LOW'` 一并人工复核。）
 
 端点退避状态：`SELECT * FROM eid_endpoint_health WHERE BACKOFF_UNTIL > NOW();`
 （连续失败按 30s→5m→30m 梯度退避，`EidClient` 请求前自动让路。）
