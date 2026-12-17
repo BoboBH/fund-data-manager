@@ -1096,7 +1096,7 @@ def test_paged_run(tmp_path):
                         engine=engine, settings=None)
     col.handled = []
     stats = col.run()
-    assert stats["requests"] == 2 and stats["rows"] == 4 and stats["status"] == "DONE"
+    assert stats["requests"] == 2 and stats["rows"] == 2 and stats["status"] == "DONE"
     assert len(col.handled) == 2  # 每页都登记+落盘
 ```
 
@@ -1145,6 +1145,7 @@ class PagedCollector(abc.ABC):
 
     def run(self, resume: bool = True) -> dict:
         stats = {"requests": 0, "rows": 0, "status": "DONE", "error": None}
+        batch = None
         try:
             with self.engine.begin() as conn:
                 batch = self._get_or_create_batch(conn, resume)
@@ -1152,9 +1153,11 @@ class PagedCollector(abc.ABC):
             while True:
                 payload, nxt = self.fetch_page(cursor)
                 n_rows = len(payload.get("aaData") or [])
+                rel = self.relkey(payload, cursor)
                 with self.engine.begin() as conn:
-                    fetch_id = self._record_and_store(conn, payload, cursor, n_rows)
-                    self.handle_page(payload, {"fetch_id": fetch_id, "cursor": cursor})
+                    fetch_id = self._record_and_store(conn, payload, cursor, rel)
+                    self.handle_page(payload, {"fetch_id": fetch_id, "cursor": cursor,
+                                               "rel_path": f"{self.domain}/{rel}"})
                     stats["rows"] += n_rows
                     stats["requests"] += 1
                     cursor = nxt
@@ -1165,13 +1168,13 @@ class PagedCollector(abc.ABC):
         except Exception as e:
             stats.update(status="FAILED", error=str(e))
             log.exception("batch failed")
-        with self.engine.begin() as conn:
-            self._finish(conn, batch["BATCH_ID"], stats)
+        if batch is not None:
+            with self.engine.begin() as conn:
+                self._finish(conn, batch["BATCH_ID"], stats)
         return stats
 
-    def _record_and_store(self, conn, payload: dict, cursor, n_rows: int) -> int:
+    def _record_and_store(self, conn, payload: dict, cursor, relkey: str) -> int:
         params = getattr(self, "_last_params", {}) or {}
-        relkey = self.relkey(payload, cursor)
         content = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         stored = self.store.save(self.domain, relkey, content, meta={
             "url": self.settings.base_url + self.endpoint, "params": params,
