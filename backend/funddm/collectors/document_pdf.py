@@ -22,6 +22,7 @@ import logging
 
 import fitz
 import sqlalchemy as sa
+from sqlalchemy import bindparam
 from sqlalchemy.dialects.mysql import insert
 
 from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch, is_backed_off
@@ -67,19 +68,29 @@ def _register(conn, batch_id: str, domain: str, endpoint: str, params: dict,
         META_PATH=stored.meta_path))
 
 
-def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200) -> dict:
+def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200,
+                report_codes: list[str] | None = None) -> dict:
     """扫描待下载公告(TABLE_NAME='PDF' 且 PDF_PATH 空且 UPLOAD_INFO_ID 非空),
-    下载→三重校验→归档→登记→回填。返回 stats dict:
+    下载→三重校验→归档→登记→回填。report_codes 传入事件类代码可定向优先下载
+    (如分红/经理变更),不受全队列 ORDER BY 顺序约束。返回 stats dict:
     {"status": DONE|FAILED, "done": 归档数, "error": 摘要} — 中途异常批次
     FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
     if is_backed_off(engine, "document_pdf", ENDPOINTS["pdf"]):  # 批次级退避让路
         return {"status": "SKIPPED_BACKOFF", "done": 0, "error": None}
     store = RawStore(data_root)
+    sql = ("SELECT UPLOAD_INFO_DETAIL_ID udid, UPLOAD_INFO_ID uid, UPLOAD_DATE udate "
+           "FROM eid_bulletin WHERE TABLE_NAME='PDF' AND PDF_PATH IS NULL "
+           "AND UPLOAD_INFO_ID IS NOT NULL")
+    params: dict = {"l": limit}
+    if report_codes:  # 定向事件类代码(分红/经理变更等): 只扫目标类型行
+        sql += " AND REPORT_CODE IN :codes"
+        params["codes"] = list(report_codes)
+    sql += " ORDER BY ID LIMIT :l"
+    stmt = sa.text(sql)
+    if report_codes:
+        stmt = stmt.bindparams(bindparam("codes", expanding=True))
     with engine.begin() as c:
-        rows = c.execute(sa.text(
-            "SELECT UPLOAD_INFO_DETAIL_ID udid, UPLOAD_INFO_ID uid, UPLOAD_DATE udate "
-            "FROM eid_bulletin WHERE TABLE_NAME='PDF' AND PDF_PATH IS NULL "
-            "AND UPLOAD_INFO_ID IS NOT NULL ORDER BY ID LIMIT :l"), {"l": limit}).mappings().all()
+        rows = c.execute(stmt, params).mappings().all()
     if not rows:
         return {"status": "DONE", "done": 0, "error": None}
     with engine.begin() as c:

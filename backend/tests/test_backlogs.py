@@ -1,6 +1,6 @@
 """PDF/XBRL backlog 归档采集测试: fake client 注入, 无 HTTP, 走 dev 库。
 
-覆盖三块验收:
+覆盖四块验收:
 - validate_pdf 三重校验(魔数/最小体积/fitz 可开且页数>0)。fitz 生成的空白 PDF
   仅 ~500 字节, 默认阈值 10KB 必拒之 —— 故阈值提为模块常量 _MIN_BYTES,
   测试 monkeypatch 到 100 后"魔数+页数"分支才可测。
@@ -11,9 +11,24 @@
   PDF_PATH 保持 NULL; 批次仍正常收尾 DONE(毒行台账入 ERROR_MSG, 见混合行测试)。
 - 混合行: 好行归档登记回填 + 毒行留痕同批共存 → done==1, 毒行 ERROR_MSG 含
   "invalid docs skipped", 计数 ROWS_DONE=成功数 / REQUESTS_DONE=扫描行数。
-清理纪律: 只按 UPLOAD_INFO_DETAIL_ID IN (999001, 999002) 与 DOMAIN IN (两域)
-条件删除。
+- 定向过滤: report_codes 传事件类代码时扫描只命中目标类型行, 非目标行
+  (PDF_PATH 仍 NULL)不被触碰。
+
+隔离纪律(dev 库有真站积压行, ORDER BY ID 排在 fake 行之前):
+- fake 行 REPORT_CODE 一律用 ZZTESTxx 哨兵码(真站码表无 Z 前缀), pdf_backlog
+  调用一律传 report_codes=[哨兵] —— 无论真站积压多少行, 扫描只命中 fake 行。
+- xbrl_backlog 暂无过滤参数, 依赖真站行 XBRL_INSTANCE_ID 为空的现状(2026-12);
+  若将来真站出现 XBRL 行, 该测试需先加同款过滤参数。
+清理纪律(只删测试自留痕, 不碰真站历史簿记):
+- bulletin 按 fake UPLOAD_INFO_DETAIL_ID (999001-999004) 条件删除;
+- catalog 按 fake uploadInfoDetailId 前缀(PARAM_JSON LIKE '%"uploadInfoDetailId": 99900_%');
+- 批次行按测试形态删除: 本会话新建(TIME_ADD >= _T0)或 scope n∈{1,2,3} ——
+  get_or_create_batch 对同 (domain, scope) 会跨会话 ODKU 复用旧行(TIME_ADD 不变),
+  仅时间窗抓不住复用行; 真站 backlog 实操 limit ≥ 20, n≤3 不会撞真站批次。
 """
+import datetime as dt
+
+import pytest
 import sqlalchemy as sa
 import fitz
 
@@ -24,6 +39,8 @@ from funddm.db.engine import get_engine
 from funddm.db.models import t_bulletin, t_crawl_batch, t_raw_fetch
 
 BASE = "https://eid.csrc.gov.cn"
+
+_T0 = dt.datetime.now()  # 会话起点: 批次行清理只删本会话新建行, 真站历史批次不受影响
 
 
 def _tiny_pdf() -> bytes:
@@ -67,19 +84,43 @@ class FakeClient:
                               "url": BASE + path})()
 
 
+# REPORT_CODE 用 ZZTESTxx 哨兵码: 真站积压行含真实事件码(如 FC130050 数百条),
+# 且 ORDER BY ID 时真站行排 fake 行之前 —— 哨兵码保证 report_codes 过滤后扫描只命中 fake 行
 BULL = {"UPLOAD_INFO_DETAIL_ID": 999001, "UPLOAD_INFO_ID": 888001, "XBRL_INSTANCE_ID": 24694989,
         "FUND_ID": "10781", "FUND_CODE": "863001", "FUND_SHORT_NAME": "t", "ORGAN_NAME": "t",
-        "REPORT_CODE": "FB030030", "REPORT_NAME": "t2025Q3", "REPORT_DESC": None,
+        "REPORT_CODE": "ZZTEST01", "REPORT_NAME": "t2025Q3", "REPORT_DESC": None,
         "REPORT_YEAR": "2025", "UPLOAD_DATE": "2025-10-30", "REPORT_SEND_DATE": None,
         "TABLE_NAME": "PDF", "CORRECTIONS_NUM": 0, "PDF_PATH": None, "XBRL_PATH": None,
         "FETCH_ID": 1}
 
 
 def _clean(engine):
+    """只清测试自留痕: bulletin 按 fake 主键(含未跑到的 fixture 行); catalog 按
+    fake 参数前缀; 批次行按测试形态(本会话新建或 scope n≤3 的复用行) ——
+    真站历史簿记一概不动。"""
     with engine.begin() as c:
-        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999001, 999002])))
-        c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN.in_(["document_pdf", "xbrl_instance"])))
-        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN.in_(["document_pdf", "xbrl_instance"])))
+        c.execute(t_bulletin.delete().where(
+            t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999001, 999002, 999003, 999004])))
+        c.execute(t_raw_fetch.delete().where(
+            t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%')))
+        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN.in_(["document_pdf", "xbrl_instance"]))
+                  .where(sa.or_(t_crawl_batch.c.TIME_ADD >= _T0,
+                                t_crawl_batch.c.SCOPE_JSON.in_(_TEST_SCOPES))))
+
+
+# 测试形态批次 scope: fake 行最多 3 条(xbrl 扫描上限), 真站 backlog 实操 limit ≥ 20
+_TEST_SCOPES = ('{"mode": "pending", "n": 1}', '{"mode": "pending", "n": 2}', '{"mode": "pending", "n": 3}')
+
+
+@pytest.fixture(autouse=True)
+def _sweep_session_batches():
+    """每测收尾再清一遍(_clean 同款条件): 失败用例残留的 fixture 行/批次行
+    也能被下一测或下一会话回收, 不给 dev 库留簿记噪声。"""
+    yield
+    try:
+        _clean(get_engine())
+    except Exception:  # noqa: BLE001 — 收尾清理失败不影响测试结果判定
+        pass
 
 
 def test_pdf_and_xbrl_backlog(tmp_path, monkeypatch):
@@ -91,7 +132,7 @@ def test_pdf_and_xbrl_backlog(tmp_path, monkeypatch):
         insert_rows(c, t_bulletin, [BULL], ["PDF_PATH", "XBRL_PATH"])
     fc = FakeClient(_tiny_pdf())          # xbrl 用独立实例, 故 fc.calls 只含 pdf 请求
     s = type("S", (), {"base_url": BASE})()
-    r1 = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
+    r1 = pdf_backlog(engine, fc, str(tmp_path), s, limit=10, report_codes=["ZZTEST01"])
     r2 = xbrl_backlog(engine, FakeClient(HTML), str(tmp_path), s, limit=10)
     assert r1["status"] == "DONE" and r2["status"] == "DONE"
     assert r1["done"] == 1 and r2["done"] == 1
@@ -131,7 +172,7 @@ def test_bad_pdf_skips(tmp_path, monkeypatch):
         insert_rows(c, t_bulletin, [BULL], ["PDF_PATH", "XBRL_PATH"])
     fc = FakeClient(b"%PDF-garbage")  # 魔数对但仅 12B, 阈值 100 下校验必败
     s = type("S", (), {"base_url": BASE})()
-    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
+    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10, report_codes=["ZZTEST01"])
     assert r["done"] == 0 and r["status"] == "DONE" and len(fc.calls) == 2  # 重下 1 次后放弃
     with engine.begin() as c:
         p = c.execute(sa.text("SELECT PDF_PATH FROM eid_bulletin WHERE UPLOAD_INFO_DETAIL_ID=:u"),
@@ -158,7 +199,7 @@ def test_mixed_rows_poison_signal(tmp_path, monkeypatch):
         insert_rows(c, t_bulletin, [BULL, BULL2], ["PDF_PATH", "XBRL_PATH"])
     fc = FakeClient({888001: _tiny_pdf(), 888002: b"%PDF-garbage"})  # 888002 仅 12B < 100 必败
     s = type("S", (), {"base_url": BASE})()
-    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
+    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10, report_codes=["ZZTEST01"])
     assert r["done"] == 1 and r["status"] == "DONE"
     assert r["error"] and "invalid docs skipped" in r["error"]  # 毒行台账随 stats 穿透
     with engine.begin() as c:
@@ -176,3 +217,35 @@ def test_mixed_rows_poison_signal(tmp_path, monkeypatch):
     assert "invalid docs skipped" in (b["ERROR_MSG"] or "") and "888002" in (b["ERROR_MSG"] or "")
     assert b["ROWS_DONE"] == 1 and b["REQUESTS_DONE"] == 2
     assert len(fc.calls) == 3  # 好行 1 次 + 毒行首下+重下共 2 次
+
+
+def test_report_code_filter(tmp_path, monkeypatch):
+    """report_codes 定向过滤: 只扫描/下载目标类型行, 非目标行不被触碰。
+    哨兵码 ZZTEST02/ZZTEST03(真站码表无 Z 前缀)替代真实事件码 —— dev 库有数千条
+    真站积压行(含 FC130050 数百条), 真码会使命中集混入真站行、误写真数据。"""
+    import funddm.collectors.document_pdf as dpdf
+    monkeypatch.setattr(dpdf, "_MIN_BYTES", 100)
+    engine = get_engine(); _clean(engine)
+    b_div = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999003, "UPLOAD_INFO_ID": 888003,
+             "REPORT_CODE": "ZZTEST02", "REPORT_NAME": "分红公告", "PDF_PATH": None}
+    b_other = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999004, "UPLOAD_INFO_ID": 888004,
+               "REPORT_CODE": "ZZTEST03", "REPORT_NAME": "季报", "PDF_PATH": None}
+    with engine.begin() as c:
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999003, 999004])))
+        insert_rows(c, t_bulletin, [b_div, b_other], ["PDF_PATH"])
+    fc = FakeClient(_tiny_pdf())
+    s = type("S", (), {"base_url": "https://eid.csrc.gov.cn"})()
+    n = pdf_backlog(engine, fc, str(tmp_path), s, limit=10, report_codes=["ZZTEST02"])
+    assert n["done"] == 1 and len(fc.calls) == 1
+    assert fc.calls[0][1]["instanceid"] == 888003  # 只下载了分红公告
+    with engine.begin() as c:
+        other = c.execute(sa.text("SELECT PDF_PATH FROM eid_bulletin WHERE UPLOAD_INFO_DETAIL_ID=999004")).scalar()
+    assert other is None  # 非目标类型未被触碰
+    # cleanup (conditional): fixture 收尾会再跑一遍同款 _clean, 此处先行自清
+    with engine.begin() as c:
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999003, 999004])))
+        c.execute(t_raw_fetch.delete().where(
+            t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%')))
+        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "document_pdf")
+                  .where(sa.or_(t_crawl_batch.c.TIME_ADD >= _T0,
+                                t_crawl_batch.c.SCOPE_JSON.in_(_TEST_SCOPES))))

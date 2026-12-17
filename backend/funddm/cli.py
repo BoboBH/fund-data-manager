@@ -36,6 +36,8 @@ def main():
     p2 = sub.add_parser("nav-catchup"); p2.add_argument("--start", required=True); p2.add_argument("--end", required=True)
     p3 = sub.add_parser("bulletin-daily"); p3.add_argument("--start", required=True); p3.add_argument("--end", required=True)
     p4 = sub.add_parser("pdf-backlog"); p4.add_argument("--limit", type=int, default=200)
+    p4.add_argument("--report-code", nargs="*", default=None,
+                    help="定向事件类公告代码, 如 FC130050 FC130060 FC100050 FC140010 FC200040")
     p5 = sub.add_parser("xbrl-backlog"); p5.add_argument("--limit", type=int, default=200)
     p6 = sub.add_parser("fund-info-backfill"); p6.add_argument("--limit", type=int, default=200)
     p7 = sub.add_parser("events-parse"); p7.add_argument("--lookback", type=int, default=3)
@@ -71,7 +73,8 @@ def main():
                                        start_date=args.start, end_date=args.end).run()
     elif args.cmd == "pdf-backlog":
         from funddm.collectors.document_pdf import pdf_backlog
-        stats = pdf_backlog(engine, client, s.data_root, s, limit=args.limit)
+        stats = pdf_backlog(engine, client, s.data_root, s, limit=args.limit,
+                            report_codes=args.report_code)
     elif args.cmd == "xbrl-backlog":
         from funddm.collectors.xbrl_instance import xbrl_backlog
         stats = xbrl_backlog(engine, client, s.data_root, s, limit=args.limit)

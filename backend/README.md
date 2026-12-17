@@ -59,6 +59,9 @@ $PY -m funddm.cli bulletin-daily --start 2026-12-16 --end 2026-12-16
 # 4. PDF 归档（小批量试跑）
 $PY -m funddm.cli pdf-backlog --limit 20
 
+# 定向拉取事件类公告PDF（分红/经理变更/费率/拆分）——回测事件数据优先
+$PY -m funddm.cli pdf-backlog --limit 500 --report-code FC130050 FC130060 FC100050 FC140010 FC200040
+
 # 5. XBRL 归档
 $PY -m funddm.cli xbrl-backlog --limit 20
 
