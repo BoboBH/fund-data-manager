@@ -12,25 +12,40 @@ from funddm.db.models import t_crawl_batch
 
 log = logging.getLogger("funddm.dao")
 
+_CHUNK = 500
+
 
 def insert_rows(conn, table, rows: list[dict], update_cols: list[str]) -> None:
     """批量幂等 upsert（ON DUPLICATE KEY UPDATE）。rows 为空直接返回；每 500 行一批。
 
-    多行 VALUES 时 stmt.inserted[c] 渲染为 VALUES(c)，MySQL 会按冲突行逐一取新值；
-    冲突判定依赖 DDL 层唯一键（alembic 维护），本函数不重复声明。
+    多行 VALUES 的列集取自该批首行 dict, 后续行多出的键会被 SQLAlchemy 静默丢弃、
+    缺失的键会报错。故先按全部行的键并集(保持首见顺序)归一化, 缺失键补 None,
+    使列集与 chunk 边界无关。
     """
     if not rows:
         return
-    for i in range(0, len(rows), 500):
-        chunk = rows[i:i + 500]
+    keys: list[str] = []
+    seen: set[str] = set()
+    for r in rows:
+        for k in r:
+            if k not in seen:
+                seen.add(k)
+                keys.append(k)
+    norm = [{k: r.get(k) for k in keys} for r in rows]
+    for i in range(0, len(norm), _CHUNK):
+        chunk = norm[i:i + _CHUNK]
         stmt = insert(table).values(chunk)
+        # MySQL 8.0.20+ 弃用 VALUES(); SQLAlchemy 2.1 MySQL 方言暂无 row-alias 替代, 保留现行写法
         update = {c: stmt.inserted[c] for c in update_cols}
         conn.execute(stmt.on_duplicate_key_update(**update))
 
 
 def get_or_create_batch(conn, domain: str, scope: dict) -> dict:
-    """同 (DOMAIN, SCOPE_SHA256) 且状态可续(RUNNING/PAUSED/FAILED)则复用(断点续采)；否则建新批次。
+    """取/建采集批次。任何已见 (domain, scope) 均复用同一行：
+    RUNNING/PAUSED/FAILED 走显式续采(保留游标)；DONE 走 ODKU 重激活并清零簿记。
 
+    注意: scope 必须键序稳定——dict 由 sort_keys 保证；scope 内若含 list,
+    顺序敏感, 调用方须自行预排序, 否则视为不同 scope。
     返回整行 dict（含 BATCH_ID/CURSOR_JSON/STATUS 等）。
     """
     scope_json = json.dumps(scope, ensure_ascii=False, sort_keys=True)
@@ -39,20 +54,41 @@ def get_or_create_batch(conn, domain: str, scope: dict) -> dict:
         t_crawl_batch.c.DOMAIN == domain,
         t_crawl_batch.c.SCOPE_SHA256 == scope_sha)).mappings().first()
     if row and row["STATUS"] in ("RUNNING", "PAUSED", "FAILED"):
+        log.info("reuse batch %s (prev status=%s)", row["BATCH_ID"], row["STATUS"])
         conn.execute(t_crawl_batch.update().where(t_crawl_batch.c.ID == row["ID"]).values(
             STATUS="RUNNING", ERROR_MSG=None))
         return {**dict(row), "STATUS": "RUNNING", "ERROR_MSG": None}
-    today = dt.date.today().strftime("%Y%m%d")
+    now = dt.datetime.now()
+    today = now.strftime("%Y%m%d")
     n = conn.execute(select(func.count()).select_from(t_crawl_batch).where(
         t_crawl_batch.c.BATCH_ID.like(f"{today}_{domain}%"))).scalar()
-    batch_id = f"{today}_{domain}_{n + 1:03d}"
+    # 序号空间按 domain 共享, 从 count+1 起步, 被其他 scope 占用的序号顺延跳过,
+    # 避免顺序重跑时 ODKU 误伤他人行(并发真冲突仍由下方回读守卫兜底)
+    while True:
+        batch_id = f"{today}_{domain}_{n + 1:03d}"
+        occupied = conn.execute(select(t_crawl_batch.c.SCOPE_SHA256).where(
+            t_crawl_batch.c.BATCH_ID == batch_id)).scalar()
+        if occupied is None or occupied == scope_sha:
+            break
+        n += 1
     conn.execute(insert(t_crawl_batch).values(
         BATCH_ID=batch_id, DOMAIN=domain, SCOPE_JSON=scope_json, SCOPE_SHA256=scope_sha,
-        PRIORITY=100, STATUS="RUNNING", CURSOR_JSON=None,
-        STARTED_AT=dt.datetime.now()).on_duplicate_key_update(STATUS="RUNNING"))
-    # 回读整行，保证返回值字段完整（含 STATUS）且与库内一致
+        PRIORITY=100, STATUS="RUNNING", CURSOR_JSON=None, STARTED_AT=now,
+    ).on_duplicate_key_update(
+        # BATCH_ID 或 (DOMAIN, SCOPE_SHA256) 任一唯一键冲突: DONE 旧行重激活, 簿记清零
+        STATUS="RUNNING", STARTED_AT=now, FINISHED_AT=None, ERROR_MSG=None,
+        CURSOR_JSON=None, ROWS_DONE=0, REQUESTS_DONE=0))
+    # 回读: 新建行按新 BATCH_ID; DONE 重激活经 SCOPE 唯一键命中旧行(BATCH_ID 保持旧值)则按 scope 回读
     created = conn.execute(select(t_crawl_batch).where(
-        t_crawl_batch.c.BATCH_ID == batch_id)).mappings().one()
+        t_crawl_batch.c.BATCH_ID == batch_id)).mappings().first()
+    if created is None:
+        created = conn.execute(select(t_crawl_batch).where(
+            t_crawl_batch.c.DOMAIN == domain,
+            t_crawl_batch.c.SCOPE_SHA256 == scope_sha)).mappings().first()
+    if created is None:
+        raise RuntimeError(f"batch insert did not persist: {batch_id}")
+    if created["SCOPE_SHA256"] != scope_sha:
+        raise RuntimeError(f"BATCH_ID collision: {batch_id} belongs to another scope")
     return dict(created)
 
 
@@ -64,5 +100,7 @@ def update_batch_cursor(conn, batch_id: str, cursor: dict | None,
 
 
 def finish_batch(conn, batch_id: str, status: str, error: str | None = None) -> None:
+    if error and len(error) > 1000:  # ERROR_MSG VARCHAR(1024), 截断防溢出
+        error = error[:1000]
     conn.execute(t_crawl_batch.update().where(t_crawl_batch.c.BATCH_ID == batch_id).values(
         STATUS=status, FINISHED_AT=dt.datetime.now(), ERROR_MSG=error))
