@@ -636,8 +636,6 @@ class FetchResult:
         self.content_type, self.url = content_type, url
 ```
 
-（删除错误示范块，文件中只保留真实 import 与实现。）
-
 - [ ] **Step 4: 运行测试**
 
 Run: `cd backend && .venv/Scripts/python.exe -m pytest tests/test_client.py -v`
