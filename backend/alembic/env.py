@@ -25,6 +25,8 @@ if config.config_file_name is not None:
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
+# target_metadata=None 是有意为之: funddm/db/models.py 刻意不声明唯一键/索引
+# (均维护在迁移 DDL 层), 若挂 metadata 启用 autogenerate 会误判并产出错误差异。
 target_metadata = None
 
 # other values from the config, defined by the needs of env.py,

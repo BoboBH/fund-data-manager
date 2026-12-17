@@ -1,7 +1,11 @@
+from pathlib import Path
+
 from alembic import command
 from alembic.config import Config
 
 from funddm.db.engine import get_engine, table_names
+
+ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
 EXPECTED = {"eid_raw_fetch_catalog", "eid_crawl_batch", "eid_fund_registry", "eid_endpoint_health",
             "eid_fund_info", "eid_fund_nav", "eid_bulletin", "eid_event_manager",
@@ -9,7 +13,7 @@ EXPECTED = {"eid_raw_fetch_catalog", "eid_crawl_batch", "eid_fund_registry", "ei
 
 
 def test_all_tables_exist():
-    cfg = Config("alembic.ini")
+    cfg = Config(str(ALEMBIC_INI))
     command.upgrade(cfg, "head")
     engine = get_engine()
     assert EXPECTED <= table_names(engine)

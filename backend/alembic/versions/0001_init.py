@@ -3,6 +3,9 @@
 来源:
 - 4 张簿记表 (eid_raw_fetch_catalog / eid_crawl_batch / eid_fund_registry / eid_endpoint_health): 计划内提供 DDL
 - 7 张业务表 (spec §5.5, docs/superpowers/specs/2026-12-17-eid-fund-data-collection-design.md) 逐字复制
+
+恢复注记: 如果 upgrade 中途失败, MySQL DDL 自动提交, 需手工 drop 已建表后重跑
+(drop 顺序见本文件 downgrade)。
 """
 from alembic import op
 
@@ -119,7 +122,7 @@ DDL = [
   PRIMARY KEY (`ID`),
   UNIQUE KEY `UK_EID_FUND_ID` (`EID_FUND_ID`),
   KEY `IDX_FUND_CODE` (`FUND_CODE`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金主档表(净值快照+详情页合并刷新,供下游ETL合入master)';""",
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金主档表(净值快照+详情页合并刷新,供下游ETL合入master)'""",
 
     # ---------- 业务表 2: 基金净值 (spec §5.5 逐字) ----------
     """CREATE TABLE `eid_fund_nav` (
@@ -141,7 +144,7 @@ DDL = [
   PRIMARY KEY (`ID`),
   UNIQUE KEY `UK_FUND_CLASS_DATE` (`EID_FUND_ID`, `CLASS_CODE`, `VALUATION_DATE`),
   KEY `IDX_VALUATION_DATE` (`VALUATION_DATE`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金净值表(每日增量,含资产净值规模与货币基金收益指标)';""",
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金净值表(每日增量,含资产净值规模与货币基金收益指标)'""",
 
     # ---------- 业务表 3: 公告明细 (spec §5.5 逐字) ----------
     """CREATE TABLE `eid_bulletin` (
@@ -170,7 +173,7 @@ DDL = [
   UNIQUE KEY `UK_UPLOAD_INFO_DETAIL_ID` (`UPLOAD_INFO_DETAIL_ID`),
   KEY `IDX_REPORT_CODE_DATE` (`REPORT_CODE`, `UPLOAD_DATE`),
   KEY `IDX_FUND_CODE` (`FUND_CODE`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID公告明细表(全类型公告+PDF/XBRL文件索引,事件表与ETL的来源)';""",
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID公告明细表(全类型公告+PDF/XBRL文件索引,事件表与ETL的来源)'""",
 
     # ---------- 业务表 4: 经理变更事件 (spec §5.5 逐字) ----------
     """CREATE TABLE `eid_event_manager` (
@@ -188,7 +191,7 @@ DDL = [
   `TIME_UPDATE`        TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
   PRIMARY KEY (`ID`),
   UNIQUE KEY `UK_ANNOUNCE_MANAGER_TYPE` (`ANNOUNCE_DETAIL_ID`, `MANAGER_NAME`, `CHANGE_TYPE`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金经理变更事件表(FC100050公告解析,低置信度留人工复核)';""",
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金经理变更事件表(FC100050公告解析,低置信度留人工复核)'""",
 
     # ---------- 业务表 5: 费率变更事件 (spec §5.5 逐字) ----------
     """CREATE TABLE `eid_event_fee` (
@@ -207,7 +210,7 @@ DDL = [
   `TIME_UPDATE`        TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
   PRIMARY KEY (`ID`),
   UNIQUE KEY `UK_ANNOUNCE_FEE_TYPE` (`ANNOUNCE_DETAIL_ID`, `FEE_TYPE`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID费率变更事件表(FC140010公告解析,低置信度留人工复核)';""",
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID费率变更事件表(FC140010公告解析,低置信度留人工复核)'""",
 
     # ---------- 业务表 6: 分红事件 (spec §5.5 逐字) ----------
     """CREATE TABLE `eid_event_dividend` (
@@ -230,7 +233,7 @@ DDL = [
   UNIQUE KEY `UK_SRC_ANNOUNCE_FUND_DATE` (`SOURCE_TYPE`, `ANNOUNCE_DETAIL_ID`, `EID_FUND_ID`, `EX_DATE`),
   KEY `IDX_FUND_CODE` (`FUND_CODE`),
   KEY `IDX_EX_DATE` (`EX_DATE`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金分红事件表(FC130050/FC130060公告解析+getDividendInfo接口,回测复权依据)';""",
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金分红事件表(FC130050/FC130060公告解析+getDividendInfo接口,回测复权依据)'""",
 
     # ---------- 业务表 7: 份额拆分/折算事件 (spec §5.5 逐字) ----------
     """CREATE TABLE `eid_event_split` (
@@ -250,7 +253,7 @@ DDL = [
   PRIMARY KEY (`ID`),
   UNIQUE KEY `UK_ANNOUNCE_FUND_ACTION` (`ANNOUNCE_DETAIL_ID`, `EID_FUND_ID`, `ACTION_TYPE`, `EFFECT_DATE`),
   KEY `IDX_FUND_CODE` (`FUND_CODE`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金份额拆分折算事件表(FC200040等公告解析,份额口径调整依据)';""",
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金份额拆分折算事件表(FC200040等公告解析,份额口径调整依据)'""",
 ]
 
 
