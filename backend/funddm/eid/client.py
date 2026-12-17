@@ -1,0 +1,69 @@
+from __future__ import annotations
+import json, logging, time
+import requests
+
+HEADERS = {
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "Referer": "https://eid.csrc.gov.cn/fund/disclose/index.html",
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
+    "X-Requested-With": "XMLHttpRequest",
+}
+RETRYABLE = {429, 500, 502, 503, 504}
+
+class EidFetchError(RuntimeError):
+    pass
+
+class EidClient:
+    """全站唯一 HTTP 出口。domain 取路径第二段(/fund/xxx)用于健康簿记。"""
+    def __init__(self, settings, limiter, session=None, retry_sleep=time.sleep,
+                 on_health=None, base_url=None):
+        from funddm.config import get_settings
+        self.settings = settings or get_settings()
+        self.base_url = base_url or self.settings.base_url
+        self.limiter = limiter
+        self.session = session or requests.Session()
+        self.retry_sleep = retry_sleep
+        self.on_health = on_health
+        self.log = logging.getLogger("funddm.client")
+
+    def get(self, path: str, params: dict | None = None) -> "FetchResult":
+        url = self.base_url + path
+        domain = path.strip("/").split("/")[1] if path.count("/") >= 2 else "misc"
+        last_err = None
+        for attempt in range(3):
+            self.limiter.acquire()
+            try:
+                resp = self.session.get(url, params=params, headers=HEADERS,
+                                        timeout=self.settings.request_timeout)
+            except requests.RequestException as e:
+                last_err = f"{type(e).__name__}: {e}"
+                self.log.warning("attempt %d network error %s %s", attempt + 1, path, last_err)
+            else:
+                if resp.status_code not in RETRYABLE:
+                    self._health(domain, path, True, f"HTTP {resp.status_code}")
+                    return FetchResult(resp.content, resp.status_code,
+                                       resp.headers.get("Content-Type", ""), url)
+                last_err = f"HTTP {resp.status_code}"
+                self.log.warning("attempt %d %s %s", attempt + 1, path, last_err)
+            if attempt < 2:
+                self.retry_sleep(self.settings.backoff_base * (2 ** attempt))
+        self._health(domain, path, False, last_err or "unknown")
+        raise EidFetchError(f"{path} failed after 3 attempts: {last_err}")
+
+    def get_json(self, path: str, params: dict | None = None) -> dict:
+        r = self.get(path, params)
+        try:
+            return json.loads(r.content.decode("utf-8"))
+        except ValueError as e:
+            raise EidFetchError(f"{path} non-JSON body ({r.content_type}): {e}") from e
+
+    def _health(self, domain, endpoint, ok, note):
+        if self.on_health:
+            self.on_health(domain, endpoint, ok, note)
+
+class FetchResult:
+    def __init__(self, content: bytes, status_code: int, content_type: str, url: str):
+        self.content, self.status_code = content, status_code
+        self.content_type, self.url = content_type, url
