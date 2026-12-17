@@ -11,11 +11,12 @@
 
 金工团队需要公募基金的基础信息（发行、基金经理、费率等）、净值与规模、季报/年报/半年报数据，用于策略回测研究。数据源选定证监会"资本市场统一信息披露平台"（EID，<http://eid.csrc.gov.cn/fund/disclose/index.html>）——公开、官方、免费。
 
-**目标**：以受控节奏（网站有限流风险）从 EID 平台尽量完整地采集数据，**字节级原样保存**，并维护采集簿记（登记/断点/审计），供下游 master/ETL 消费。
+**目标**：以受控节奏（网站有限流风险）从 EID 平台**按增量方式**尽量完整地采集披露数据，**字节级原样保存**，并维护采集簿记（登记/断点/审计），供下游 master/ETL 消费。**历史数据已存在于用户 master 库，本项目不做任何历史回补**（用户确认，2026-12-17）。
 
 **非目标（明确排除）**：
 - 不做任何业务字段解析入库（净值表、事件表、持仓表等属于下游 master/ETL）
 - 不做 master 数据建模
+- 不做历史回补（净值历史、公告历史、历史 PDF/XBRL 均已在用户 master 库覆盖）
 - 不使用模拟浏览器（探针已验证所有目标接口可直连；浏览器方案仅作为接口失效时的预案，不在本期实现）
 - 不对外提供查询服务
 
@@ -71,8 +72,7 @@ data/raw/
 ├── bulletin_index/{REPORT_CODE}/{年份}/page_{000001}.json     # 公告索引分页响应原样
 ├── document_pdf/{instanceid}.pdf                              # PDF 字节原样
 ├── xbrl_instance/{instanceid}.html                            # XBRL 结构化视图原样
-├── nav_snapshot/{YYYY-MM-DD}/page_{000001}.json               # 每日净值快照
-├── nav_history/{FUND_CODE}/{年份}/page_{000001}.json          # 历史净值
+├── nav_snapshot/{YYYY-MM-DD}/page_{000001}.json               # 每日净值快照（含补漏窗口）
 ├── fund_detail/{fundId}.html                                  # 基金详情页
 ├── fund_company/...、mutual_fund/...、dictionary/...、misc/... # 端点普查后定
 ```
@@ -105,9 +105,13 @@ data/raw/
 | META_PATH | VARCHAR(512) | meta sidecar 相对路径 |
 | FETCHED_AT | TIMESTAMP | 抓取完成时间 |
 | ERROR_MSG | VARCHAR(1024) | 失败原因摘要 |
+| DATA_DATE | DATE NULL | 数据所属日期（净值=valuationDate；公告=uploadDate；详情页/字典=抓取日），供下游按数据日期发现增量 |
+| ETL_STATUS | VARCHAR(16) NOT NULL DEFAULT 'PENDING' | 下游消费状态：PENDING/PROCESSED（由用户 ETL 回写，本项目只置初始值） |
+| ETL_PROCESSED_AT | TIMESTAMP NULL | 下游标记处理完成的时间（用户 ETL 回写） |
 
-UK：`(DOMAIN, PARAM_SHA256, BATCH_ID)`；普通键：BATCH_ID、CONTENT_SHA256、RAW_PATH 前缀。
+UK：`(DOMAIN, PARAM_SHA256, BATCH_ID)`；普通键：BATCH_ID、CONTENT_SHA256、RAW_PATH 前缀、`(DATA_DATE)`、`(ETL_STATUS)`。
 > 说明：同一批次内重试更新同行；跨批次刷新（如字典每周刷）自然产生新行，历史留痕即审计。
+> 下游对接契约（用户确认）：ETL 通过 `DATA_DATE` 或 `TIME_UPDATE` 发现增量，处理完成后回写 `ETL_STATUS='PROCESSED'`；本项目不生成额外 manifest 文件。
 
 ### 5.2 `eid_crawl_batch` — 批次与断点
 
@@ -163,17 +167,16 @@ DDL 以实施期 migration 脚本为准（本节为字段级规范）。
 
 ## 6. 采集域清单与优先级
 
-| 优先级 | 域 | 端点 | 覆盖策略 |
+| 优先级 | 域 | 端点 | 增量策略 |
 |---|---|---|---|
-| P0 | 每日净值快照 | publicDailyReportData.json | 每交易日 1 基次（约 122 页/日） |
-| P0 | 公告索引 | advanced_search_report.do | 每日增量（uploadDate 当日窗口）+ 2016 起回补（类型×年份全切片） |
-| P0 | 定期报告 PDF（T1 层） | instance_show_pdf_id.do | T1=FA/FB 类（含募集文件与定期报告）先下；T2=FC 全类型，磁盘到位后扩 |
-| P1 | XBRL 实例 | instance_html_view.do | 索引中所有 tableName≠PDF 行 |
-| P1 | 历史净值 | getPublicFundJZInfoMore.do | 按基金×年度窗口回补 2016 起 |
-| P1 | 基金详情页 | fund_detail.do | fund_registry 全量，季度全刷 |
-| P2 | 基金公司域 / 互认基金域 / 分红 / 托管人 / 字典 / 其他 | 端点普查后定 | 普查通过即纳入统一框架 |
+| P0 | 每日净值快照 | publicDailyReportData.json（D 日）+ getPublicFundJZInfoMore.do（补漏） | 每交易日抓 D 日快照（~122 页）；另设 D-1~D-2 补漏窗口覆盖 QDII 等延迟披露 |
+| P0 | 公告索引 | advanced_search_report.do | 每自然日按 uploadDate 滚动窗口（默认近 2 个自然日，自动覆盖节假日后集中披露） |
+| P0 | 披露文档 PDF | instance_show_pdf_id.do | 新索引行中全类型（FA/FB/FC）PDF 即时下载——含经理变更/费率变更等事件公告，保证 master 有据可依 |
+| P1 | XBRL 实例 | instance_html_view.do | 新索引行中 tableName≠PDF 的行即时抓取 |
+| P1 | 基金详情页 | fund_detail.do | 新基金发现时抓一次；周期性全刷默认关闭（可选季度任务） |
+| P2（暂缓） | 互认基金 / 基金公司公告 / 分红 / 托管人 | 端点普查后定 | 用户确认暂不需要（2026-12-17），仅保留框架占位 |
 
-"尽量完整"的执行方式：实施第一步做**端点普查**（以 index.js、各子页 JS、详情页内嵌链接为线索，限速逐个验证参数），清单随普查滚动更新，每纳入一个端点按本设计统一模式接入。
+端点普查仍然必要但范围收窄：仅对 P0/P1 端点做参数与分页行为验证；P2 域挂起，待用户需要时再普查接入。
 
 ## 7. 限流与礼貌性策略
 
@@ -182,39 +185,44 @@ DDL 以实施期 migration 脚本为准（本节为字段级规范）。
 - 固定请求头（Referer/UA/X-Requested-With），UA 使用真实主流浏览器串
 - 所有定时任务错峰（净值 20:05、公告增量 21:35、字典周六），避免任何并发窗口
 - 可选试探加速（默认关闭，需人工开启观察）：2~3 秒间隔试跑一周无封禁再固化——本期不默认启用
+- **负载评估（增量模式）**：每日约 300~600 个请求，6 秒节奏下约 30~60 分钟/日，限速压力极小，无加速必要
 
-## 8. 回补与调度
+## 8. 增量调度（无历史回补）
 
-### 8.1 每日增量（APScheduler 常驻，Linux 服务器）
+### 8.1 交易日历
+
+- 采用**上交所（A股）交易日历**（用户确认）：使用 `exchange_calendars`（XSHG）离线计算，不引入额外日历表；节假日净值任务自动跳过并记日志
+- 公告增量任务按**自然日**运行（节假日及前后仍可能发布公告），滚动窗口自然覆盖假期后的集中披露
+
+### 8.2 每日任务（APScheduler 常驻，Linux 服务器）
 
 | 任务 | 时刻 | 动作 |
 |---|---|---|
-| nav_snapshot | 交易日 20:05 | 当日快照全量分页 → nav_snapshot/ |
-| bulletin_daily | 21:35 | uploadDate∈[昨日,今日] 窗口按 127 类分片 → bulletin_index/；命中 P0 类型则 PDF 下载入队（T1） |
-| fund_registry_sync | 22:05 | 从当日快照/索引行补登记新基金 |
+| nav_snapshot | 交易日 20:05 | D 日快照全量分页（~122 页）→ nav_snapshot/ |
+| nav_catchup | 交易日 20:25 | D-1~D-2 补漏窗口（getPublicFundJZInfoMore.do，按日期过滤），覆盖 QDII 等延迟披露 |
+| bulletin_daily | 每自然日 21:35 | uploadDate∈[D-1, D] 窗口按公告类型分片 → bulletin_index/；新行的 PDF（FA/FB/FC 全类型）与 XBRL 实例即时抓取 |
+| fund_registry_sync | 随 bulletin_daily 末尾 | 从当日快照/索引行登记新基金；新基金详情页抓一次 |
 | weekly_dict | 周六 09:00 | 字典域刷新 |
-| quarterly_detail | 每季 | fund_detail 全量刷（断点续采） |
+| quarterly_detail | 每季（默认关闭） | fund_detail 全量刷新（用户需要现行费率/经理快照时开启） |
 
-### 8.2 首次回补（手动 CLI，可暂停/续采）
+CLI 保留手动触发与重跑入口（同任务名），以及 `--window` 参数用于补指定日期。
 
-```
-python -m funddm.collect bulletin-backfill --start 2016-01-01   # 索引，~5,000 页 ≈ 9 小时
-python -m funddm.collect pdf-backfill --tier T1                 # 定期报告+募集文件 PDF
-python -m funddm.collect nav-history --start 2016-01-01         # 历史净值，2~4 周后台
-python -m funddm.collect fund-detail-full                       # 详情页全量
-```
+### 8.3 初始基线（部署时一次性，非历史回补）
 
-### 8.3 预算（按 6s/请求诚实估算，供磁盘与排期决策）
+- 净值：以部署日为 D，向前补 2 个交易日
+- 公告索引：以部署日前 1 个自然日为窗口起点，之后按日滚动
+- 更早的历史数据由用户 master 库覆盖（已确认），本项目不负责
 
-| 项 | 量级 | 磁盘 | 时间 |
+### 8.4 预算（增量模式，按 6s/请求估算）
+
+| 项 | 日请求量 | 时间 | 磁盘增长 |
 |---|---|---|---|
-| 公告索引 raw | ~5,000 页 | < 1 GB | ~9 小时 |
-| 净值 raw | 快照 ~122 页/日 + 历史 ~20 万页 | ~10 GB | 增量分钟级；回补 2~4 周 |
-| 基金详情页 | ~3 万只 | ~5 GB | ~2 天 |
-| XBRL 实例 | 视 XBRL 行数（估 30 万级） | ~75 GB | 数周（后台） |
-| PDF（T1→T2） | 十年数十万份 | 数百 GB | 1~2 个月（后台，先近后远） |
+| 净值（D + 补漏） | ~250~370 页 | ~25~37 分钟 | ~5 MB/日 |
+| 公告索引 | ~15~40 页 | ~2~4 分钟 | ~0.5 MB/日 |
+| PDF + XBRL（随新公告，全类型） | ~数十~数百个文件 | ~10~60 分钟（集中披露日可达 1~2 小时） | ~30~200 MB/日（定期报告集中披露季更高） |
+| **合计** | **~300~800 请求** | **~40~90 分钟/日** | **~10~70 GB/年** |
 
-服务器磁盘建议 ≥ 500GB；可先只开 T1 验证全流程。
+服务器磁盘建议 ≥ 200GB（含余量后非常宽松）。
 
 ## 9. 错误处理
 
@@ -244,7 +252,7 @@ fund-data-manager/
 │   ├── db/                       # eid_* 表 DDL + DAO
 │   ├── collectors/               # 每采集域一个模块，统一基类（游标→抓→存→登记→断点）
 │   ├── scheduler.py              # APScheduler 常驻入口
-│   └── cli.py                    # 手动回补/冒烟入口
+│   └── cli.py                    # 手动触发/补指定日期/冒烟入口
 ├── tests/                        # 离线测试 + fixtures
 ├── data/raw/                     # Raw Zone（.gitignore）
 └── docs/superpowers/specs/       # 本文档
@@ -258,15 +266,15 @@ fund-data-manager/
 
 | 风险/开放问题 | 处理 |
 |---|---|
-| 网站收紧限流 | 单线程 6s 已低于第三方验证节奏；退避+窗口跳过保底；绝不并发 |
-| 磁盘预算（PDF 数百 GB） | T1/T2 分层，T2 启动前用户确认磁盘 |
+| 网站收紧限流 | 单线程 6s 已低于第三方验证节奏；退避+窗口跳过保底；绝不并发；增量模式负载极小（~300 请求/日） |
+| 磁盘 | 增量模式年增 ~10~50GB，建议 ≥200GB，无分层下载需求 |
 | 端点行为变化（js ver 参数、字段增减） | 端点普查记录 + `eid_endpoint_health.NOTES`；异常响应原样留存便于发现 |
 | 集合计划等纯 PDF 基金（无 XBRL） | 属正常差异，索引域照收，不特殊处理 |
-| 用户浏览器打不开 XBRL 报告 | 已确认 API 路径直通（246KB XHTML 正常返回），本方案不经浏览器，无影响 |
-| 历史净值回补窗口策略（按日 vs 按基金） | 实施冒烟时实测单页跨年能力后定型，两方案预算相近（20~45 万请求） |
+| 用户浏览器打不开 XBRL 报告 | 用户复核确认：为站点脚本跳转链路问题，直接访问最终 URL（`instance_html_view.do?instanceid=…`）可正常打开；探针直连亦为 200 直返无重定向。本方案直接命中最终 URL，不经页面脚本，无影响 |
+| QDII 等净值延迟披露（T+1/T+2） | nav_catchup 每交易日补 D-1~D-2 窗口，天然覆盖 |
+| 下游 ETL 与采集器并发写 catalog | 不同字段（ETL_STATUS 由 ETL 写，其余由采集器写）；ON DUPLICATE KEY UPDATE 按字段更新；冲突概率极低且幂等 |
 
 ## 13. 二期展望（本文档仅占位）
 
 - XBRL 实例的下游解析属 ETL 侧；若后续需要，可另立项目做 XBRL→结构化表
-- T2 全类型公告 PDF 扩量
-- 端点普查新增域（公司公告、互认基金、分红明细）按本设计模式接入
+- 暂缓域接入（互认基金、公司公告、分红、托管人）：用户确认暂不需要，需要时按本设计模式普查接入
