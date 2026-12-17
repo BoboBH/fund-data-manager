@@ -11,7 +11,7 @@
 
 金工团队需要公募基金的基础信息（发行、基金经理、费率等）、净值与规模、季报/年报/半年报数据，用于策略回测研究。数据源选定证监会"资本市场统一信息披露平台"（EID，<http://eid.csrc.gov.cn/fund/disclose/index.html>）——公开、官方、免费。
 
-**目标**：以受控节奏（网站有限流风险）从 EID 平台**按增量方式**尽量完整地采集披露数据，**字节级原样保存**至 Raw Zone，并解析落地为本项目库的 `eid_` 业务表（**采集+落地**；跨源 master 合并归用户 ETL）。维护采集簿记（登记/断点/审计）。**历史数据已存在于用户 master 库，本项目不做任何历史回补**（用户确认，2026-12-17）。
+**目标**：以受控节奏（网站有限流风险）从 EID 平台**按增量方式**尽量完整地采集披露数据，**字节级原样保存**至 Raw Zone，并解析落地为本项目库的 `eid_` 业务表（**采集+落地**；跨源 master 合并归用户 ETL）。维护采集簿记（登记/断点/审计）。提供**任务维护界面（Vue）与管理 API（FastAPI）**，API 封装为 Claude skill（funddm）。**历史数据已存在于用户 master 库，本项目不做任何历史回补**（用户确认，2026-12-17）。
 
 **非目标（明确排除）**：
 - 不做跨源 master 合并（本项目业务表只含 EID 单源数据；多源合并、复权因子计算归用户 ETL/master）
@@ -48,22 +48,78 @@
 - FA010010（招募说明书）按 fundCode 检索参数行为（探针一次返回 0 条，可能要求 reportYear 配合）
 - 全站 `.do/.json` 端点清单：以 `index.js`、各子页 JS、详情页内嵌链接为准做**端点普查**（限速逐个验证）
 
-## 3. 系统架构
+## 3. 系统架构与技术栈
 
 ```
-EID 平台 ──> [采集器 fetcher] ──> Raw Zone（文件系统，字节原样保存）
-                  │                      │
-                  └────> Catalog         └──> [解析器 parser] ──> 业务表（eid_fund_info / eid_fund_nav /
-                       （簿记：登记/断点/审计）                eid_bulletin / eid_event_*，供 ETL 合入 master）
-
-master 库 + ETL（本项目之外） ──读取──> 业务表（增量）＋ Raw Zone（原文溯源）
+Vue 前端（任务维护界面）
+   │ HTTP
+   ▼
+FastAPI api 进程 ──命令──> Redis（协调层）──消费──> APScheduler scheduler 进程
+   │ 读状态                    │                        ├─ 采集器 fetcher（全站唯一 HTTP 出口，6s 限速）
+   ▼                          │                        ├─ 解析器 parser ──> 业务表
+MySQL（eid_* 11 张表）<───────┘                        └─ raw_store ──> Raw Zone（文件，字节原样）
+                                                        │
+EID 平台 <──────────────────────────────────────────────┘
+master 库 + 用户 ETL（本项目之外）──读取──> 业务表（TIME_UPDATE 增量）＋ Raw Zone（原文溯源）
+Claude skill（funddm）──REST(X-API-Token)──> FastAPI
 ```
+
+**进程不变式（最高优先级约束）**：对 EID 的全部 HTTP 请求只存在于 scheduler 进程；api 进程只写 Redis 命令、读状态，永不直连 EID——保证全站 6 秒限速在任何触发方式下都成立。
 
 原则：
 1. **Raw-first**：一切响应字节级落盘，目录即索引、文件即真相；业务表全部可由 Raw Zone 重建（解析是幂等函数）
 2. **单源落地**：业务表只含 EID 来源数据（全部 `eid_` 前缀），多源合并与派生计算归用户 ETL
-3. **单线程全局限速**：整个进程共享一个限速器，任何时刻只有一个在途请求
+3. **抓取单进程**（上述不变式）
 4. **幂等可续采**：SHA256 去重 + 断点游标，任何批次可中断重跑
+
+### 3.1 技术栈
+
+| 层 | 选型 | 说明 |
+|---|---|---|
+| 后端 | Python 3.12 + FastAPI + uvicorn | API 与前端 BFF；自带 /docs |
+| 调度 | APScheduler（独立 scheduler 进程常驻） | 定时任务 + 消费 Redis 命令循环 |
+| 协调 | Redis 7（compose 内置） | 见 3.2；不引 Celery/RQ（用户确认） |
+| 存储 | MySQL 8.4 | 11 张 eid_* 表（§5） |
+| 前端 | Vue 3 + Vite + Element Plus | 任务维护界面（见 3.4，用户确认范围） |
+| 抓取 | requests + PyMuPDF | PyMuPDF 用于 PDF 校验与事件公告文本提取 |
+| 迁移 | Alembic | 表结构演进管理 |
+| 测试 | pytest + httpx | 离线 fixture，严禁自动化测试打真站 |
+| 部署 | docker-compose：api/scheduler/frontend/mysql/redis（用户确认） | 一键起全套；开发期后端可 D:\Python312 venv 裸跑 |
+| Skill | funddm：SKILL.md + 脚本（用户确认形态） | REST 封装，占位符 {{FUND_DM_BASE_URL}}/{{FUND_DM_TOKEN}} |
+
+### 3.2 Redis 键设计（协调层，无队列框架）
+
+| 键 | 类型 | 用途 |
+|---|---|---|
+| `funddm:ratelimit:next_ok_ts` | STRING | 全局限速器状态（下次允许请求的时间戳），跨进程一致 |
+| `funddm:cmd` | LIST | api→scheduler 命令通道（JSON：run_task/pause_batch/resume_batch/retry_batch） |
+| `funddm:heartbeat:scheduler` | STRING(TTL 60s) | scheduler 心跳，api 判活依据 |
+| `funddm:progress:{batch_id}` | HASH | 批次实时进度（requests_done/rows_done/updated_at），批次结束清理 |
+| `funddm:scheduler:paused` | STRING | 全局暂停开关（暂停=停抓取，定时器空转） |
+
+### 3.3 API 清单（草案；X-API-Token 鉴权；FastAPI 自动 /docs）
+
+| 方法/路径 | 用途 |
+|---|---|
+| GET /api/health | 服务与依赖健康（MySQL/Redis/scheduler 心跳） |
+| POST /api/tasks/{task_name}/run | 手动触发任务（nav_snapshot/bulletin_daily/bootstrap_funds/fund_info_backfill/weekly_dict…），body 传参数 |
+| GET /api/batches?domain=&status=&page= | 批次列表 |
+| GET /api/batches/{batch_id} | 批次详情（进度/游标/统计） |
+| POST /api/batches/{batch_id}/pause ・ /resume ・ /retry | 批次控制（写 Redis 命令） |
+| GET /api/catalog?domain=&data_date=&etl_status=&page= | 抓取目录浏览 |
+| POST /api/catalog/{id}/etl-status | 下游 ETL 回写处理状态（PROCESSED） |
+| GET /api/endpoints | 端点健康列表 |
+| GET /api/dashboard | 仪表盘聚合（今日请求/失败、运行中批次、磁盘占用、LOW 置信事件待复核数） |
+| GET /api/scheduler ・ POST /api/scheduler/{job_id}/pause・/resume | 调度作业状态与控制 |
+
+### 3.4 前端页面（任务维护为主，用户确认）
+
+| 页面 | 内容 |
+|---|---|
+| 仪表盘 | 今日抓取量/失败数、运行中批次、磁盘占用、端点健康摘要、LOW 置信事件待复核数 |
+| 批次管理 | 批次列表（域/状态/进度筛选）、详情、暂停/恢复/重试、手动触发任务表单 |
+| 抓取目录 | eid_raw_fetch_catalog 筛选浏览（域/日期/ETL 状态）、meta 详情、文件路径 |
+| 端点健康 | 列表 + 连续失败/退避状态展示 |
 
 ## 4. Raw Zone 规范
 
@@ -422,29 +478,39 @@ CLI 保留手动触发与重跑入口（同任务名），以及 `--window` 参�
 - 真站冒烟：仅手动 CLI 小批量（如单基金单年），**严禁进入自动化测试/CI**
 - 日志：按用户全局规范实现滚动（按天 + 50MB 双触发，保留 7 天，全局单 handler）
 
-## 11. 项目结构与依赖
+## 11. 项目结构与依赖（monorepo）
 
 ```
 fund-data-manager/
-├── config/settings.yaml          # 端点、限速、域开关、路径、退避参数
-├── src/funddm/
-│   ├── eid/client.py             # 限速 HTTP 客户端（全局单线程+抖动+退避+健康簿记）
-│   ├── eid/endpoints.py          # aoData 协议封装（已验证端点）
-│   ├── eid/parsers.py            # 响应解析：游标遍历 + 净值/公告行 → 业务表模型
-│   ├── eid/extractors.py         # 事件提取：FC100050/FC140010/FC130050/FC130060/FC200040 标题+PDF文本规则（CONFIDENCE 分级）
-│   ├── raw_store.py              # 路径规则/meta/SHA256/原子写
-│   ├── db/                       # eid_* 表 DDL + DAO
-│   ├── collectors/               # 每采集域一个模块，统一基类（游标→抓→存→登记→断点）
-│   ├── scheduler.py              # APScheduler 常驻入口
-│   └── cli.py                    # 手动触发/补指定日期/冒烟入口
-├── tests/                        # 离线测试 + fixtures
-├── data/raw/                     # Raw Zone（.gitignore）
+├── backend/
+│   ├── pyproject.toml / requirements.txt
+│   ├── alembic/                  # 迁移脚本（11 张 eid_* 表基线 + 演进）
+│   ├── funddm/
+│   │   ├── eid/                  # client(限速HTTP+退避+健康簿记)/endpoints/parsers/extractors
+│   │   ├── collectors/           # 每采集域一个模块，统一基类（游标→抓→存→登记→断点）
+│   │   ├── raw_store.py          # 路径规则/meta/SHA256/原子写
+│   │   ├── db/                   # models + DAO
+│   │   ├── coord/                # Redis 协调：限速状态/命令通道/心跳/进度/暂停开关
+│   │   ├── api/                  # FastAPI app + routers（main_api.py 启动 api 进程）
+│   │   ├── scheduler/            # APScheduler 作业 + 命令消费主循环（main_scheduler.py 启动）
+│   │   ├── cli.py                # 手动触发/补指定日期/真站冒烟入口
+│   │   ├── config.py             # pydantic-settings：config/settings.yaml + 环境变量
+│   │   └── utils/logger.py       # 用户全局规范：天+50MB 双触发滚动，留 7 天，单 handler
+│   └── tests/                    # pytest + httpx + 离线 fixtures（探针样本）
+├── frontend/                     # Vue3 + Vite + Element Plus 任务维护界面
+├── skill/funddm/                 # SKILL.md + scripts（REST 封装，{{FUND_DM_BASE_URL}}/{{FUND_DM_TOKEN}} 占位符）
+├── deploy/
+│   ├── docker-compose.yml        # api/scheduler/frontend/mysql/redis + data volume
+│   ├── Dockerfile.backend / Dockerfile.frontend
+│   └── nginx.conf                # 前端静态托管 + /api 反代
+├── config/settings.yaml          # 端点、限速、域开关、路径、退避参数、API token
+├── data/raw/                     # Raw Zone（.gitignore，compose volume）
 └── docs/superpowers/specs/       # 本文档
 ```
 
-- Python venv：`D:/Python312/python.exe -m venv .venv`（用户全局规范）
-- 依赖：requests、PyMySQL、APScheduler、PyYAML、PyMuPDF（仅 PDF 完整性校验）
-- 部署目标：内网/云 Linux 服务器（systemd 或 cron 拉起常驻调度）
+- 开发环境：后端 venv 用 `D:/Python312/python.exe -m venv backend/.venv`（用户全局规范）；前端需 Node 18+（本机若无则用 Docker 构建）
+- 后端依赖：fastapi、uvicorn、APScheduler、redis-py、PyMySQL、PyYAML、PyMuPDF、alembic、pydantic-settings、httpx（测试）
+- 部署：docker-compose 全套（api/scheduler/frontend/mysql/redis 五服务）；目标服务器待定（vm01 失联待查，见记忆 ref-infra-mysql-redis）
 
 ## 12. 风险与开放问题
 
