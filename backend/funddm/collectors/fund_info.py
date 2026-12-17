@@ -1,0 +1,85 @@
+"""基金详情页补齐采集(backlog 型)。domain=fund_detail。
+
+扫描 eid_fund_info 骨架行(INFO_STATUS='SKELETON', ORDER BY ID LIMIT), 逐条
+GET fund_detail.do → 原始 HTML 经 RawStore 落盘 → eid_raw_fetch_catalog 登记
+(复用 document_pdf._register, UK 幂等) → parse_fund_detail 解析字段 →
+ODKU 补齐 eid_fund_info(全称/成立日/托管人/经理/类型/双费率), 解析器判定
+全称或成立日命中时置 INFO_STATUS=FULL → 推进 eid_fund_registry.DETAIL_LAST_FETCH。
+
+非 200 响应: 跳过该行, 不落盘/不登记/不推进 DETAIL_LAST_FETCH(下轮重试),
+台账入批次 ERROR_MSG("non-200 skipped: fid:HTTP n", 前 10 条), 批次仍 DONE。
+扫描循环异常(如 EidFetchError — client 内部已重试 3 次)→ 批次 FAILED +
+摘要(str[:1000]), done 计数仍返回。收尾以 update_batch_cursor 写计数:
+ROWS_DONE=成功补齐数, REQUESTS_DONE=本批扫描行数。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import logging
+
+import sqlalchemy as sa
+
+from funddm.collectors.document_pdf import _register
+from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch
+from funddm.eid.endpoints import ENDPOINTS
+from funddm.eid.fund_detail_parser import parse_fund_detail
+from funddm.raw_store import RawStore
+
+log = logging.getLogger("funddm.fund_info")
+
+
+def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200) -> int:
+    """骨架基金 → 详情页抓取/落盘/登记 → 解析补齐 INFO_STATUS=FULL(全称或成立日命中)。
+    非 200 跳过不推进。返回成功补齐数。"""
+    store = RawStore(data_root)
+    with engine.begin() as c:
+        rows = c.execute(sa.text("SELECT EID_FUND_ID fid, FUND_CODE code FROM eid_fund_info "
+                                 "WHERE INFO_STATUS='SKELETON' ORDER BY ID LIMIT :l"),
+                         {"l": limit}).mappings().all()
+    if not rows:
+        return 0
+    with engine.begin() as c:
+        batch = get_or_create_batch(c, "fund_detail", {"mode": "skeleton", "n": len(rows)})
+    done = 0
+    failures: list[tuple[str, str]] = []
+    status, error = "DONE", None
+    try:
+        for r in rows:
+            params = {"fundId": r["fid"], "rnd": "0.1"}
+            res = client.get(ENDPOINTS["fund_detail"], params)
+            if res.status_code != 200:
+                failures.append((r["fid"], f"HTTP {res.status_code}"))
+                continue  # 不推进 DETAIL_LAST_FETCH, 下轮重试
+            fields = parse_fund_detail(res.content.decode("utf-8", errors="replace"))
+            url = settings.base_url + ENDPOINTS["fund_detail"]
+            stored = store.save("fund_detail", f"{r['fid']}.html", res.content, meta={
+                "url": url, "params": params, "batch_id": batch["BATCH_ID"],
+                "http_status": res.status_code, "content_type": res.content_type})
+            with engine.begin() as c:
+                _register(c, batch["BATCH_ID"], "fund_detail", ENDPOINTS["fund_detail"],
+                          params, url, res, stored, dt.date.today())
+                c.execute(sa.text(
+                    "UPDATE eid_fund_info SET FULL_NAME=:f, FOUND_DATE=:d, CUSTODIAN_NAME=:c, "
+                    "MANAGER_NAME=:m, FUND_TYPE_NAME=:t, MGMT_FEE_RATE=:mf, CUSTODY_FEE_RATE=:cf, "
+                    "INFO_STATUS=:s WHERE EID_FUND_ID=:fid"),
+                    {"f": fields["FULL_NAME"], "d": fields["FOUND_DATE"],
+                     "c": fields["CUSTODIAN_NAME"], "m": fields["MANAGER_NAME"],
+                     "t": fields["FUND_TYPE_NAME"], "mf": fields["MGMT_FEE_RATE"],
+                     "cf": fields["CUSTODY_FEE_RATE"], "s": fields["INFO_STATUS"],
+                     "fid": r["fid"]})
+                c.execute(sa.text("UPDATE eid_fund_registry SET DETAIL_LAST_FETCH=:d "
+                                  "WHERE EID_FUND_ID=:fid"),
+                          {"d": dt.date.today(), "fid": r["fid"]})
+            done += 1
+    except Exception as e:  # noqa: BLE001 — EidFetchError 等, 网络层已重试过, 中止本批
+        status, error = "FAILED", str(e)[:1000]
+        log.exception("fund_info_backlog aborted, batch %s", batch["BATCH_ID"])
+    if failures and status == "DONE":  # 非 200 台账; FAILED 时异常摘要优先
+        note = "non-200 skipped: " + "; ".join(f"{fid}:{msg}" for fid, msg in failures[:10])
+        error = ((error + "; ") if error else "") + note
+        error = error[:1000] if error else None
+    with engine.begin() as c:
+        update_batch_cursor(c, batch["BATCH_ID"], None, rows_done=done,
+                            requests_done=len(rows))
+        finish_batch(c, batch["BATCH_ID"], status, error)
+    return done

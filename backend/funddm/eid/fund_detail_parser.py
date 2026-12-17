@@ -1,0 +1,34 @@
+"""fund_detail.do 服务端渲染页 → 字段抽取(best-effort 正则, 容忍标签系不齐)。
+
+真页标签系(基金名称/基金类别/基金合同生效日期)与理想标签系(基金全称/
+基金类型/成立日期)不重合 — 见 tests/fixtures/fund_detail.html; 命中即取,
+未命中留 None, 全称或成立日任一命中才置 FULL(余字段可后轮补齐)。
+托管人先试全称标签"基金托管人", "托管人"兜底可能误抓"托管费率"附近文本
+— acceptable (fallback only)。
+"""
+from __future__ import annotations
+import re
+
+
+def _grab(html: str, label: str, maxlen: int = 200) -> str | None:
+    m = re.search(label + r"[^<]*</[^>]+>\s*<[^>]+>\s*([^<]{1," + str(maxlen) + r"})", html)
+    return m.group(1).strip() if m else None
+
+
+def parse_fund_detail(html: str) -> dict:
+    full = _grab(html, "基金全称")
+    found = _grab(html, "基金成立日期") or _grab(html, "成立日期")
+    found = found[:10] if found else None
+    custodian = _grab(html, "基金托管人") or _grab(html, "托管人")
+    manager = _grab(html, "现任基金经理") or _grab(html, "基金经理")
+    type_name = _grab(html, "基金类型")
+
+    def rate(label):
+        m = re.search(label + r"[^<]*</[^>]+>\s*<[^>]+>\s*([\d.]+)\s*%", html)
+        return float(m.group(1)) if m else None
+
+    status = "FULL" if (full or found) else "SKELETON"
+    return {"FULL_NAME": full, "FOUND_DATE": found, "CUSTODIAN_NAME": custodian,
+            "MANAGER_NAME": manager, "FUND_TYPE_NAME": type_name,
+            "MGMT_FEE_RATE": rate("管理费率"), "CUSTODY_FEE_RATE": rate("托管费率"),
+            "INFO_STATUS": status}

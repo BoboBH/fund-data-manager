@@ -1,0 +1,187 @@
+"""fund_detail 详情页补齐采集测试: fake client 注入, 无 HTTP, 走 dev 库。
+
+覆盖:
+- parse_fund_detail 字段抽取(全称/成立日/托管人/经理/类型/双费率)与
+  INFO_STATUS 判定(全称或成立日任一命中 → FULL)。
+- fund_info_backlog 全链路: SKELETON 扫描 → 详情页抓取 → RawStore 落盘
+  → catalog 登记 → eid_fund_info 补齐置 FULL → registry DETAIL_LAST_FETCH 推进
+  → 批次 DONE。
+- 非 200: 跳过不推进(INFO_STATUS 保持 SKELETON, 不登记不落盘),
+  台账入批次 ERROR_MSG("non-200 skipped"), 批次仍 DONE。
+- 真实 fixture(157KB fund_detail.html)锚定: 真页标签为 基金名称/基金类别/
+  基金合同生效日期 系, 与解析器的 基金全称/基金类型/成立日期 系不重合 —
+  现阶段真页仅托管人命中, 余 None → SKELETON(解析器 best-effort, 容忍)。
+
+目标基金用 dev 库现有 SKELETON 行 EID_FUND_ID='88'(博时精选混合, 050004;
+synthetic HTML 即按该基金编写)。其他 SKELETON 行在测试期间临时置 'HOLD'
+(结束按原值还原), 保证 ORDER BY ID 扫描只含目标行 — 扫描是全表性质的,
+不持有会撞上 dev 库其他骨架行。清理纪律: 只按 EID_FUND_ID='88' 与
+DOMAIN='fund_detail' 条件删除/重置。
+"""
+import sqlalchemy as sa
+import pytest
+
+from funddm.eid.fund_detail_parser import parse_fund_detail
+from funddm.collectors.fund_info import fund_info_backlog
+from funddm.db.dao import insert_rows
+from funddm.db.engine import get_engine
+from funddm.db.models import t_fund_info, t_fund_registry, t_raw_fetch, t_crawl_batch
+
+BASE = "https://eid.csrc.gov.cn"
+
+HTML = """
+<table><tr><td>基金全称</td><td>博时精选混合型证券投资基金</td></tr>
+<tr><td>基金成立日期</td><td>2004-06-22</td></tr>
+<tr><td>基金管理人</td><td>博时基金管理有限公司</td></tr>
+<tr><td>基金托管人</td><td>中国工商银行股份有限公司</td></tr>
+<tr><td>基金类型</td><td>混合型</td></tr>
+<tr><td>现任基金经理</td><td>张三,李四</td></tr>
+<tr><td>管理费率</td><td>1.50%（每年）</td></tr>
+<tr><td>托管费率</td><td>0.25%（每年）</td></tr></table>"""
+
+FID, CODE = "88", "050004"  # dev 库现有 SKELETON 行(博时精选混合)
+RESET_COLS = ["FULL_NAME", "FOUND_DATE", "CUSTODIAN_NAME", "MANAGER_NAME",
+              "FUND_TYPE_NAME", "MGMT_FEE_RATE", "CUSTODY_FEE_RATE", "INFO_STATUS"]
+
+
+def test_parse_fields():
+    f = parse_fund_detail(HTML)
+    assert f["FULL_NAME"] == "博时精选混合型证券投资基金"
+    assert f["FOUND_DATE"] == "2004-06-22"
+    assert f["CUSTODIAN_NAME"] == "中国工商银行股份有限公司"
+    assert f["MGMT_FEE_RATE"] == 1.5 and f["CUSTODY_FEE_RATE"] == 0.25
+    assert f["MANAGER_NAME"] == "张三,李四"
+    assert f["FUND_TYPE_NAME"] == "混合型"
+
+
+def test_status_decision():
+    assert parse_fund_detail("<html>没有字段</html>")["INFO_STATUS"] == "SKELETON"
+    assert parse_fund_detail(HTML)["INFO_STATUS"] == "FULL"
+
+
+def test_real_fixture_extraction():
+    """真页(157KB fixture)锚定: 仅托管人命中, 余 None → SKELETON。
+    真页标签系(基金名称/基金类别/基金合同生效日期)与解析器标签系不重合,
+    此测试固化当前 best-effort 行为, 未来若补标签别名须同步更新。"""
+    import pathlib
+    html = pathlib.Path(__file__).parent.joinpath("fixtures/fund_detail.html").read_text(
+        encoding="utf-8", errors="replace")
+    f = parse_fund_detail(html)
+    assert f["CUSTODIAN_NAME"] == "中国证券登记结算有限责任公司"
+    assert f["FULL_NAME"] is None and f["FOUND_DATE"] is None
+    assert f["MANAGER_NAME"] is None and f["FUND_TYPE_NAME"] is None
+    assert f["MGMT_FEE_RATE"] is None and f["CUSTODY_FEE_RATE"] is None
+    assert f["INFO_STATUS"] == "SKELETON"
+
+
+class R:
+    def __init__(self, content, status=200):
+        self.content = content
+        self.status_code = status
+        self.content_type = "text/html"
+        self.url = "x"
+
+
+class FakeClient:
+    """模拟 EidClient.get 契约(任意状态码原样返回, 调用方校验)。calls 记 (path, params)。"""
+
+    def __init__(self, by_fid):
+        self.by_fid = by_fid
+        self.calls = []
+
+    def get(self, path, params=None):
+        self.calls.append((path, dict(params)))
+        return self.by_fid[params["fundId"]]
+
+
+@pytest.fixture
+def solo_skeleton():
+    """测试期间把目标基金外的其他 SKELETON 行临时置 'HOLD'(teardown 按原值还原),
+    使 backlog 的全表 SKELETON 扫描确定性只含目标行。"""
+    engine = get_engine()
+    held = []
+    with engine.begin() as c:
+        rows = c.execute(sa.text("SELECT ID, INFO_STATUS FROM eid_fund_info "
+                                 "WHERE INFO_STATUS='SKELETON' AND EID_FUND_ID<>:f"),
+                         {"f": FID}).all()
+        held = [(r[0], r[1]) for r in rows]
+        for rid, _ in held:
+            c.execute(sa.text("UPDATE eid_fund_info SET INFO_STATUS='HOLD' WHERE ID=:i"),
+                      {"i": rid})
+    yield
+    with engine.begin() as c:
+        for rid, st in held:
+            c.execute(sa.text("UPDATE eid_fund_info SET INFO_STATUS=:s WHERE ID=:i"),
+                      {"s": st, "i": rid})
+
+
+def _clean(engine):
+    with engine.begin() as c:
+        c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN == "fund_detail"))
+        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "fund_detail"))
+        # 目标行重置为 SKELETON + 全字段 NULL(ODKU 幂等, 无则新建)
+        insert_rows(c, t_fund_info, [{"EID_FUND_ID": FID, "FUND_CODE": CODE,
+                                      "SHORT_NAME": "博时精选混合", "INFO_STATUS": "SKELETON",
+                                      "FULL_NAME": None, "FOUND_DATE": None,
+                                      "CUSTODIAN_NAME": None, "MANAGER_NAME": None,
+                                      "FUND_TYPE_NAME": None, "MGMT_FEE_RATE": None,
+                                      "CUSTODY_FEE_RATE": None}], RESET_COLS)
+        # registry 行保障(dev 库已有, 幂等); DETAIL_LAST_FETCH 归零以验证采集推进
+        insert_rows(c, t_fund_registry, [{"EID_FUND_ID": FID, "FUND_CODE": CODE,
+                                          "FUND_NAME": "博时精选混合",
+                                          "SOURCE_DOMAIN": "nav_snapshot",
+                                          "SOURCE_BATCH_ID": "test_seed_fund_detail",
+                                          "TRACK_FLAG": 1, "DETAIL_LAST_FETCH": None}],
+                    ["DETAIL_LAST_FETCH"])
+
+
+def test_backlog_updates(tmp_path, solo_skeleton):
+    engine = get_engine()
+    _clean(engine)
+    fc = FakeClient({FID: R(HTML.encode("utf-8"))})
+    n = fund_info_backlog(engine, fc, str(tmp_path),
+                          type("S", (), {"base_url": BASE})(), limit=10)
+    assert n == 1
+    assert fc.calls == [("/fund/disclose/fund_detail.do",
+                         {"fundId": FID, "rnd": "0.1"})]
+    assert (tmp_path / "fund_detail" / f"{FID}.html").exists()  # 原始 HTML 落盘
+    with engine.begin() as c:
+        st = c.execute(sa.text("SELECT INFO_STATUS, FOUND_DATE, FULL_NAME, MGMT_FEE_RATE, "
+                               "CUSTODY_FEE_RATE, CUSTODIAN_NAME FROM eid_fund_info "
+                               "WHERE EID_FUND_ID=:f"), {"f": FID}).mappings().one()
+        reg = c.execute(sa.text("SELECT DETAIL_LAST_FETCH FROM eid_fund_registry "
+                                "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()
+        cat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
+                                "WHERE DOMAIN='fund_detail'")).scalar()
+        b = c.execute(sa.text("SELECT STATUS, ERROR_MSG FROM eid_crawl_batch "
+                              "WHERE DOMAIN='fund_detail'")).mappings().one()
+    assert st["INFO_STATUS"] == "FULL"
+    assert st["FOUND_DATE"].isoformat() == "2004-06-22"
+    assert st["FULL_NAME"] == "博时精选混合型证券投资基金"
+    assert st["CUSTODIAN_NAME"] == "中国工商银行股份有限公司"
+    assert float(st["MGMT_FEE_RATE"]) == 1.5 and float(st["CUSTODY_FEE_RATE"]) == 0.25
+    assert reg is not None  # DETAIL_LAST_FETCH 已推进
+    assert cat == 1
+    assert b["STATUS"] == "DONE" and b["ERROR_MSG"] is None
+
+
+def test_non200_skips_and_reports(tmp_path, solo_skeleton):
+    engine = get_engine()
+    _clean(engine)
+    fc = FakeClient({FID: R(b"<html>404</html>", status=404)})
+    n = fund_info_backlog(engine, fc, str(tmp_path),
+                          type("S", (), {"base_url": BASE})(), limit=10)
+    assert n == 0
+    with engine.begin() as c:
+        st = c.execute(sa.text("SELECT INFO_STATUS FROM eid_fund_info "
+                               "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()
+        reg = c.execute(sa.text("SELECT DETAIL_LAST_FETCH FROM eid_fund_registry "
+                                "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()
+        ncat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
+                                 "WHERE DOMAIN='fund_detail'")).scalar()
+        b = c.execute(sa.text("SELECT STATUS, ERROR_MSG, ROWS_DONE, REQUESTS_DONE "
+                              "FROM eid_crawl_batch WHERE DOMAIN='fund_detail'")).mappings().one()
+    assert st == "SKELETON"  # 不推进, 下轮重试
+    assert reg is None and ncat == 0  # 不登记不推进
+    assert b["STATUS"] == "DONE" and b["ERROR_MSG"] and "404" in b["ERROR_MSG"]
+    assert b["ROWS_DONE"] == 0 and b["REQUESTS_DONE"] == 1
