@@ -26,7 +26,7 @@ import logging
 import sqlalchemy as sa
 
 from funddm.collectors.document_pdf import _register
-from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch
+from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch, is_backed_off
 from funddm.eid.endpoints import ENDPOINTS
 from funddm.eid.fund_detail_parser import parse_fund_detail
 from funddm.raw_store import RawStore
@@ -39,6 +39,8 @@ def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200
     非 200/异常行跳过不推进(台账留痕)。返回 stats dict:
     {"status": DONE|FAILED, "done": 补齐数, "error": 摘要} — 中途异常批次
     FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
+    if is_backed_off(engine, "fund_detail", ENDPOINTS["fund_detail"]):  # 批次级退避让路
+        return {"status": "SKIPPED_BACKOFF", "done": 0, "error": None}
     store = RawStore(data_root)
     with engine.begin() as c:
         rows = c.execute(sa.text("SELECT EID_FUND_ID fid, FUND_CODE code FROM eid_fund_info "

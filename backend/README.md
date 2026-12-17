@@ -13,7 +13,9 @@ D:/Python312/python.exe -m venv .venv
 # 2) 依赖（清华镜像）
 .venv/Scripts/python.exe -m pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
-# 3) 建表（alembic 基线，dev 库连接串见 funddm/config.py 默认值，可用 settings.yaml / FUND_DM_* 覆盖）
+# 3) 建表（alembic 基线，dev 库连接串见 funddm/config.py 默认值；
+#    如需覆盖：放 config/settings.yaml（cwd 优先，其次 backend/config/）会被 get_settings() 自动加载，
+#    显式传 yaml_path / kwargs 优先级更高）
 .venv/Scripts/python.exe -m alembic upgrade head
 
 # 4) 测试（dev MySQL 在跑的前提下）
@@ -36,7 +38,9 @@ CLI 入口：`python -m funddm.cli <子命令>`（共 8 个，见下）。所有
 
 ## 真站冒烟手册（全部人工执行，按顺序）
 
-限速（4.5–7.5s 随机间隔）与退避由 `EidClient` 内部保证，无需人工干预；任一步 FAILED
+限速（4.5–7.5s 随机间隔）由 `EidClient` 内部保证；退避让路是批次级的——
+PagedCollector 系任务与三类 backlog 任务在批次开始时查询 `eid_endpoint_health`
+让路（批次级），`EidClient` 自身不咨询退避表。任一步 FAILED
 先查日志与 `eid_endpoint_health`，不要带故障推进下一步。
 
 ```bash
@@ -69,7 +73,8 @@ $PY -m funddm.cli fund-info-backfill --limit 20
 
 - `eid_crawl_batch`：各 domain 批次 `STATUS='DONE'`。
 - `eid_raw_fetch_catalog`：抽查 `RAW_PATH` 文件存在且字节数与 `CONTENT_BYTES` 一致。
-- `eid_fund_nav`：行数量级与当日全市场基金数相当（万级）。
+- `eid_fund_nav`：行数量级与当日全市场基金数相当（万级）。新发基金（尚无净值）由
+  bulletin 索引捕获数据行，fund_registry/info 登记待首次净值出现（当前版本）。
 - `eid_bulletin`：窗口内行数与官网同条件检索结果一致。
 - PDF 抽查：抽 3–5 个 `RAW_PATH` 能打开且页数 > 0。
 - XBRL 抽查：抽 3–5 个归档 HTML 含"资产净值"字样。
@@ -109,4 +114,5 @@ WHERE b.REPORT_CODE='FC100050' AND b.PDF_PATH IS NOT NULL
 结合 `CONFIDENCE='LOW'` 一并人工复核。）
 
 端点退避状态：`SELECT * FROM eid_endpoint_health WHERE BACKOFF_UNTIL > NOW();`
-（连续失败按 30s→5m→30m 梯度退避，`EidClient` 请求前自动让路。）
+（连续失败按 30s→5m→30m 梯度退避；让路发生在批次开始——PagedCollector 系与
+三类 backlog 任务查询此表后整批跳过（`SKIPPED_BACKOFF`），`EidClient` 单请求内不咨询。）

@@ -19,8 +19,20 @@ class Settings:
     backoff_base: float = 30.0
     log_dir: str = "./logs"
 
+def _default_yaml_path() -> str | None:
+    """无显式 yaml_path 时的自动加载探测: cwd 的 config/settings.yaml 优先,
+    其次包父目录(backend/)下的 config/settings.yaml; 都不存在返回 None(纯默认)。"""
+    for cand in (Path("config/settings.yaml"),
+                 Path(__file__).resolve().parent.parent / "config" / "settings.yaml"):
+        if cand.exists():
+            return str(cand)
+    return None
+
+
 def get_settings(yaml_path: str | None = None, **overrides) -> Settings:
     data: dict = {}
+    if yaml_path is None:  # 自动加载: 探测到的文件一定存在, 不触发"文件不存在"警告分支
+        yaml_path = _default_yaml_path()
     if yaml_path:
         p = Path(yaml_path)
         if p.exists():

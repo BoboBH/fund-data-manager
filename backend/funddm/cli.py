@@ -47,6 +47,14 @@ def main():
             dt.datetime.strptime(d, "%Y-%m-%d")
         except ValueError:
             ap.error(f"--dates 无效日期 {d!r}，期望 YYYY-MM-DD")
+    # --start/--end 同口径先验(nav-catchup/bulletin-daily)
+    for flag, d in (("--start", getattr(args, "start", None)), ("--end", getattr(args, "end", None))):
+        if d is None:
+            continue
+        try:
+            dt.datetime.strptime(d, "%Y-%m-%d")
+        except ValueError:
+            ap.error(f"{flag} 无效日期 {d!r}，期望 YYYY-MM-DD")
     s, engine, client, store = make_runtime()
     log = get_logger()
     if args.cmd == "bootstrap-funds":

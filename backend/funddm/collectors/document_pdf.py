@@ -24,7 +24,7 @@ import fitz
 import sqlalchemy as sa
 from sqlalchemy.dialects.mysql import insert
 
-from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch
+from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch, is_backed_off
 from funddm.db.models import t_raw_fetch
 from funddm.eid.endpoints import ENDPOINTS
 from funddm.raw_store import RawStore
@@ -72,6 +72,8 @@ def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200) -> d
     下载→三重校验→归档→登记→回填。返回 stats dict:
     {"status": DONE|FAILED, "done": 归档数, "error": 摘要} — 中途异常批次
     FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
+    if is_backed_off(engine, "document_pdf", ENDPOINTS["pdf"]):  # 批次级退避让路
+        return {"status": "SKIPPED_BACKOFF", "done": 0, "error": None}
     store = RawStore(data_root)
     with engine.begin() as c:
         rows = c.execute(sa.text(

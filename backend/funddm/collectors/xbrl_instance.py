@@ -18,7 +18,7 @@ import logging
 import sqlalchemy as sa
 
 from funddm.collectors.document_pdf import _register
-from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch
+from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch, is_backed_off
 from funddm.eid.endpoints import ENDPOINTS
 from funddm.raw_store import RawStore
 
@@ -37,6 +37,8 @@ def xbrl_backlog(engine, client, data_root: str, settings, limit: int = 200) -> 
     下载→校验→归档→登记→回填。返回 stats dict:
     {"status": DONE|FAILED, "done": 归档数, "error": 摘要} — 中途异常批次
     FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
+    if is_backed_off(engine, "xbrl_instance", ENDPOINTS["xbrl_view"]):  # 批次级退避让路
+        return {"status": "SKIPPED_BACKOFF", "done": 0, "error": None}
     store = RawStore(data_root)
     with engine.begin() as c:
         rows = c.execute(sa.text(
