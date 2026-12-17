@@ -39,26 +39,35 @@ class S:
 
 class FakeClient:
     """模拟 EidClient.get_json 契约(_last_result 缓存原始字节):
-    字典端点 → search_dict;FB030030 首页 → affiche_q3(20行,total=12999);
-    FB030030 翻页(start>0) → 服务端异常形状: total 仍 12999 但 aaData 空;
-    其余类型码 → 空数据。记录调用路径。"""
+    字典端点 → dict_payload;FB030030 首页 → affiche_q3(20行), 翻页(start>0) →
+    服务端异常形状(total 仍 12999 但 aaData 空);fb_exact_total=True 时首页
+    total=20(与行数一致 → 干净单页即止);其余类型码 → 空数据。
+    calls 记完整 URL, reports 逐次记 reportType(字典调用记 None)。"""
 
-    def __init__(self):
+    def __init__(self, fb_exact_total=False, dict_payload=DICT):
         self.calls = []
+        self.reports = []
         self._last_result = None
+        self._fb_exact = fb_exact_total
+        self._dict = dict_payload
 
     def get_json(self, path, params=None):
         self.calls.append(BASE + path)  # 记完整 URL, 对齐 EidClient(base_url + path) 契约
         if path.endswith("publicAfficheSearchData.json"):
-            body = DICT
+            body, rt = self._dict, None
         else:
             ao = json.loads(params["aoData"])
             start = next(int(x["value"]) for x in ao if x["name"] == "iDisplayStart")
+            rt = next(x["value"] for x in ao if x["name"] == "reportType")
             if '"FB030030"' in params["aoData"]:
-                body = Q3 if start == 0 else {
-                    "iTotalDisplayRecords": Q3["iTotalDisplayRecords"], "aaData": []}
+                if start == 0:
+                    body = ({"iTotalDisplayRecords": len(Q3["aaData"]), "aaData": Q3["aaData"]}
+                            if self._fb_exact else Q3)
+                else:
+                    body = {"iTotalDisplayRecords": Q3["iTotalDisplayRecords"], "aaData": []}
             else:
                 body = EMPTY
+        self.reports.append(rt)
         self._last_result = FetchResult(
             json.dumps(body, ensure_ascii=False).encode("utf-8"), 200,
             "application/json;charset=UTF-8", BASE + path)
@@ -73,8 +82,8 @@ def _clean(engine):
         c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN == "bulletin_index"))
 
 
-def _mk(tmp_path, engine, codes):
-    fc = FakeClient()
+def _mk(tmp_path, engine, codes, fb_exact_total=False):
+    fc = FakeClient(fb_exact_total=fb_exact_total)
     kw = {} if codes is None else {"codes": codes}
     col = BulletinIndexCollector(client=fc, store=RawStore(str(tmp_path)), engine=engine,
                                  settings=S, start_date="2025-10-01",
@@ -104,6 +113,9 @@ def test_bulletin_daily_explicit_codes(tmp_path, caplog):
         n_cat = c.execute(sa.text(
             "SELECT COUNT(*) FROM eid_raw_fetch_catalog "
             "WHERE DOMAIN='bulletin_index'")).scalar()
+        batch = c.execute(sa.text(
+            "SELECT STATUS, ERROR_MSG FROM eid_crawl_batch "
+            "WHERE DOMAIN='bulletin_index'")).mappings().first()
     assert n == 20
     assert n_cat == 4  # 4 页全部登记(含异常空页)
     assert cat["DATA_DATE"].isoformat() == "2025-10-31"  # 窗口末日
@@ -111,6 +123,10 @@ def test_bulletin_daily_explicit_codes(tmp_path, caplog):
     assert cat["ENDPOINT"] == "/fund/disclose/advanced_search_report.do"
     # 异常空页: total=12999 但 0 行 → 告警且游标推进(下一码), 不死循环
     assert "FB030030" in caplog.text and "but returned 0 rows" in caplog.text
+    # 异常页持久化: stats 计数 + 批次 ERROR_MSG(DONE 且非空 ERROR_MSG = 运维信号)
+    assert stats["anomaly_pages"] == 1
+    assert batch["STATUS"] == "DONE"
+    assert "anomaly_pages" in batch["ERROR_MSG"] and "FB030030@20 total=12999" in batch["ERROR_MSG"]
 
 
 def test_dict_fetch_when_codes_omitted(tmp_path):
@@ -133,3 +149,43 @@ def test_dict_fetch_when_codes_omitted(tmp_path):
         n = c.execute(sa.text(
             "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='FB030030'")).scalar()
     assert n == 20
+
+
+def test_bulletin_clean_single_page_advance(tmp_path, caplog):
+    """FB030030 total==行数 → 干净单页推进(最热分支): 该码仅 1 次请求, 直接下一码,
+    无异常告警、无异常页计数。
+    (`rows and` 守卫的意义: 若退化为单一 `nxt_start < total` 条件, 空页
+    (rows=0, total>0)会命中 start+0<total → 原游标原样重抓 → 基类无进展守卫
+    熔断整批, 后续类型码全部丢失——由上一测试的异常形状覆盖。)"""
+    engine = get_engine()
+    _clean(engine)
+    col, fc = _mk(tmp_path, engine, ["FB030030", "FC100050", "FB030020"],
+                  fb_exact_total=True)
+    with caplog.at_level(logging.WARNING, logger="funddm.bulletin"):
+        logging.getLogger("funddm.bulletin").disabled = False  # alembic fileConfig 残留兜底
+        stats = col.run()
+    assert stats["status"] == "DONE"
+    assert stats["requests"] == 3 and stats["rows"] == 20  # 单页即止: 3 码 3 请求
+    assert len(fc.calls) == 3
+    assert fc.reports == ["FB030030", "FC100050", "FB030020"]  # 推进顺序;FB030030 仅 1 请求
+    assert "but returned 0 rows" not in caplog.text  # 干净推进, 无异常告警
+    assert "anomaly_pages" not in stats
+    with engine.begin() as c:
+        n = c.execute(sa.text(
+            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='FB030030'")).scalar()
+    assert n == 20
+
+
+def test_empty_dict_codes_fails_fast(tmp_path):
+    """字典产出 0 叶子码(站点结构变更信号) → prepare 熔断 FAILED,
+    不空转逐码空请求。显式 codes=[] 不走此路径(合法空集, 立即终止)。"""
+    engine = get_engine()
+    _clean(engine)
+    fc = FakeClient(dict_payload={"reportTypeList": []})
+    col = BulletinIndexCollector(client=fc, store=RawStore(str(tmp_path)), engine=engine,
+                                 settings=S, start_date="2025-10-01", end_date="2025-10-31")
+    stats = col.run()
+    assert stats["status"] == "FAILED"
+    assert "0 leaf codes" in (stats["error"] or "")
+    assert fc.calls == [DICT_PATH]  # 只打了字典, 未空转搜索
+    assert stats["requests"] == 0  # fetch_page 抛出早于首次登记

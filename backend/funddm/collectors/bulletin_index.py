@@ -8,8 +8,10 @@
 - relkey 只读缓存的 self._codes(带越界保护), 绝不触发 HTTP — prepare 必然
   已在 relkey 之前执行(基类先 fetch_page 后 relkey)。
 - 空页语义: rows 空但 total>0 是服务端异常形状 → 告警并前进到下一类型码
-  (游标恒变化, 不会触发基类无进展守卫); 缺行数 = total − 已索引行数, 可据此
-  对账补采。
+  (游标恒变化, 不会触发基类无进展守卫); 异常页持久化入批次 ERROR_MSG 且
+  stats["anomaly_pages"] 计数(DONE 且 ERROR_MSG 非空 = 运维信号)。
+  DATA_DATE 窗口语义 + 滚动窗口不自愈: 异常页丢弃的该类型剩余行需人工按
+  警告中的 code@start/total 重跑同窗口。
 """
 from __future__ import annotations
 import logging
@@ -35,6 +37,7 @@ class BulletinIndexCollector(PagedCollector):
         # 后者缺省(经字典接口取全集) — 故用 is not None 判定
         self._codes = list(codes) if codes is not None else None
         self._codes_fetched = codes is not None
+        self._anomalies: list[tuple[str, int, int]] = []  # (code, start, total) 异常页台账
 
     def scope(self):
         return {"start": self.start_date, "end": self.end_date,
@@ -44,10 +47,14 @@ class BulletinIndexCollector(PagedCollector):
         return self.end_date
 
     def prepare(self) -> None:
-        """叶子类型码; 显式传入 codes 时不再请求字典接口。一次批次只取一次。"""
+        """叶子类型码; 显式传入 codes 时不再请求字典接口。一次批次只取一次。
+        字典产出 0 叶子码 = 站点结构变更 → 熔断(显式 codes=[] 不走此路径,
+        是合法空集)。"""
         if not self._codes_fetched:
             d = self.client.get_json(ENDPOINTS["dict"], {})
             self._codes = extract_report_codes(d)
+            if not self._codes:
+                raise RuntimeError("dictionary produced 0 leaf codes — site structure changed?")
             self._codes_fetched = True
             self.log.info("report codes: %d", len(self._codes))
 
@@ -72,7 +79,8 @@ class BulletinIndexCollector(PagedCollector):
                    if cur["i"] + 1 < len(self._codes) else None)
         if not rows and total > 0:
             # 服务端异常形状: 声称 total 行却返回空页。游标已前进到下一码, 不会
-            # 死循环; 该码缺失行数 = total − 已索引行数, 依据告警对账补采。
+            # 死循环; 该码缺失行数 = total − 已索引行数, 依据台账对账补采。
+            self._anomalies.append((code, cur["start"], total))
             log.warning("bulletin %s start=%s claims total=%s but returned 0 rows "
                         "— advancing to next code", code, cur["start"], total)
         return payload, nxt
@@ -83,6 +91,26 @@ class BulletinIndexCollector(PagedCollector):
         with self.engine.begin() as c:
             insert_rows(c, t_bulletin, rows_db,
                         ["REPORT_NAME", "REPORT_DESC", "CORRECTIONS_NUM", "FETCH_ID"])
+
+    def run(self) -> dict:
+        """基类全流程 + 异常页持久化: stats["anomaly_pages"] 计数, 批次 ERROR_MSG
+        追加 code@start/total 台账(前 5 条)——DONE 且 ERROR_MSG 非空 = 运维信号,
+        提示该窗口不自愈, 缺失行需人工按台账重跑。状态取 stats["status"] 原值,
+        不因异常页改写采集结果。"""
+        stats = super().run()
+        if self._anomalies and self.batch_id:
+            stats["anomaly_pages"] = len(self._anomalies)
+            note = ("anomaly_pages: "
+                    + "; ".join(f"{c}@{s} total={t}" for c, s, t in self._anomalies[:5]))
+            stats["error"] = ((stats.get("error") + "; " if stats.get("error") else "")
+                              + note)[:1000]
+            try:
+                with self.engine.begin() as conn:
+                    from funddm.db.dao import finish_batch
+                    finish_batch(conn, self.batch_id, stats["status"], stats["error"])
+            except Exception:  # 二次落 ERROR_MSG 失败不得掩盖既有结果(stats 已带台账)
+                log.exception("anomaly finish failed for batch %s", self.batch_id)
+        return stats
 
     def relkey(self, payload: dict, cursor: dict) -> str:
         # 只读缓存的 _codes, 不触发 HTTP; 越界(重采时字典缩减)回退 "end"
