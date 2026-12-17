@@ -5,9 +5,13 @@
 → RawStore 归档 → eid_raw_fetch_catalog 登记(每下载文件一行, ODKU 幂等)
 → 回填 eid_bulletin.PDF_PATH。批次经 get_or_create_batch 簿记, 结束置 DONE。
 
-校验失败的行重下 1 次后放弃并 log.error: 不归档/不登记/不回填, 待下次扫描
-自然重试。与其他 PagedCollector 不同, 本采集器无翻页游标, 以 bulletin 为
-待办队列(backlog), limit 控制单批下载量。
+异常边界仿 PagedCollector: 扫描循环异常(如 EidFetchError — client 内部已重试
+3 次)→ 批次 FAILED + 摘要(str[:1000]), done 计数仍返回; 终态在 finally 写出,
+finish 失败不外抛、不掩盖原错误。毒行(重下 1 次后仍校验失败)不中止批次:
+不归档/不登记/不回填, 台账入批次 ERROR_MSG("invalid docs skipped: ...") —
+"STATUS='DONE' AND ERROR_MSG IS NOT NULL" 即运维补查口径, 否则 ORDER BY ID
+会令毒行在队首永久复现。收尾以 update_batch_cursor 写计数:
+ROWS_DONE=成功归档数, REQUESTS_DONE=本批扫描行数。
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ import fitz
 import sqlalchemy as sa
 from sqlalchemy.dialects.mysql import insert
 
-from funddm.db.dao import get_or_create_batch, finish_batch
+from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch
 from funddm.db.models import t_raw_fetch
 from funddm.eid.endpoints import ENDPOINTS
 from funddm.raw_store import RawStore
@@ -77,26 +81,42 @@ def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200) -> i
     with engine.begin() as c:
         batch = get_or_create_batch(c, "document_pdf", {"mode": "pending", "n": len(rows)})
     done = 0
-    for r in rows:
-        params = {"instanceid": r["uid"], "uploadInfoDetailId": r["udid"]}
-        res = client.get(ENDPOINTS["pdf"], params)
-        ok = validate_pdf(res.content)
-        if not ok:  # 校验失败重下 1 次
+    failures: list[tuple[int, int]] = []  # 毒行台账 (instanceid, bytes)
+    status, error = "DONE", None
+    try:
+        for r in rows:
+            params = {"instanceid": r["uid"], "uploadInfoDetailId": r["udid"]}
             res = client.get(ENDPOINTS["pdf"], params)
             ok = validate_pdf(res.content)
-        if not ok:
-            log.error("bad pdf instanceid=%s (%d bytes) after retry", r["uid"], len(res.content))
-            continue
-        url = settings.base_url + ENDPOINTS["pdf"]
-        stored = store.save("document_pdf", f"{r['uid']}.pdf", res.content, meta={
-            "url": url, "params": params, "batch_id": batch["BATCH_ID"],
-            "http_status": res.status_code, "content_type": res.content_type})
-        with engine.begin() as c:
-            _register(c, batch["BATCH_ID"], "document_pdf", ENDPOINTS["pdf"], params,
-                      url, res, stored, r["udate"])
-            c.execute(sa.text("UPDATE eid_bulletin SET PDF_PATH=:p WHERE UPLOAD_INFO_DETAIL_ID=:u"),
-                      {"p": stored.rel_path, "u": r["udid"]})
-        done += 1
-    with engine.begin() as c:
-        finish_batch(c, batch["BATCH_ID"], "DONE")
+            if not ok:  # 校验失败重下 1 次
+                res = client.get(ENDPOINTS["pdf"], params)
+                ok = validate_pdf(res.content)
+            if not ok:
+                log.error("bad pdf instanceid=%s (%d bytes) after retry", r["uid"], len(res.content))
+                failures.append((r["uid"], len(res.content)))
+                continue
+            url = settings.base_url + ENDPOINTS["pdf"]
+            stored = store.save("document_pdf", f"{r['uid']}.pdf", res.content, meta={
+                "url": url, "params": params, "batch_id": batch["BATCH_ID"],
+                "http_status": res.status_code, "content_type": res.content_type})
+            with engine.begin() as c:
+                _register(c, batch["BATCH_ID"], "document_pdf", ENDPOINTS["pdf"], params,
+                          url, res, stored, r["udate"])
+                c.execute(sa.text("UPDATE eid_bulletin SET PDF_PATH=:p WHERE UPLOAD_INFO_DETAIL_ID=:u"),
+                          {"p": stored.rel_path, "u": r["udid"]})
+            done += 1
+    except Exception as e:  # noqa: BLE001 — EidFetchError 等, 网络层已重试过, 中止本批
+        status, error = "FAILED", str(e)[:1000]
+        log.exception("pdf_backlog aborted, batch %s", batch["BATCH_ID"])
+    finally:
+        if failures and status == "DONE":  # 毒行信号; FAILED 时异常摘要优先
+            note = "; ".join(f"instanceid={u} {n}B" for u, n in failures)
+            error = f"invalid docs skipped: {note[:900]}"
+        try:  # 终态写出: 计数 + 状态; 失败不外抛、不掩盖原结果
+            with engine.begin() as c:
+                update_batch_cursor(c, batch["BATCH_ID"], None, rows_done=done,
+                                    requests_done=len(rows))
+                finish_batch(c, batch["BATCH_ID"], status, error)
+        except Exception:  # noqa: BLE001
+            log.exception("finish failed for batch %s", batch["BATCH_ID"])
     return done

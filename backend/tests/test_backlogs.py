@@ -8,8 +8,11 @@
   →eid_bulletin 路径回填→批次 DONE。fake 载荷 518B/1547B, monkeypatch 阈值后
   均单次命中。
 - 坏载荷: 校验失败重下 1 次后放弃(log.error), 不归档/不登记/不回填,
-  PDF_PATH 保持 NULL; 批次仍正常收尾 DONE。
-清理纪律: 只按 UPLOAD_INFO_DETAIL_ID=999001 与 DOMAIN IN (两域) 条件删除。
+  PDF_PATH 保持 NULL; 批次仍正常收尾 DONE(毒行台账入 ERROR_MSG, 见混合行测试)。
+- 混合行: 好行归档登记回填 + 毒行留痕同批共存 → done==1, 毒行 ERROR_MSG 含
+  "invalid docs skipped", 计数 ROWS_DONE=成功数 / REQUESTS_DONE=扫描行数。
+清理纪律: 只按 UPLOAD_INFO_DETAIL_ID IN (999001, 999002) 与 DOMAIN IN (两域)
+条件删除。
 """
 import sqlalchemy as sa
 import fitz
@@ -47,7 +50,9 @@ HTML = b"<html><title>XBRL</title><table>x</table>" + b"pad" * 500 + b"</html>" 
 
 
 class FakeClient:
-    """模拟 EidClient.get 契约(任意状态码原样返回, 调用方校验内容)。calls 记 (path, params)。"""
+    """模拟 EidClient.get 契约(任意状态码原样返回, 调用方校验内容)。
+    payloads 为 bytes(每请求同载荷)或 {instanceid: bytes}(按实例 id 分发)。
+    calls 记 (path, params)。"""
 
     def __init__(self, payloads):
         self.payloads = payloads
@@ -55,7 +60,8 @@ class FakeClient:
 
     def get(self, path, params=None):
         self.calls.append((path, dict(params) if params else None))
-        body = self.payloads
+        body = (self.payloads[params["instanceid"]] if isinstance(self.payloads, dict)
+                else self.payloads)
         return type("R", (), {"content": body, "status_code": 200,
                               "content_type": "application/pdf" if body[:4] == b"%PDF" else "text/html",
                               "url": BASE + path})()
@@ -71,7 +77,7 @@ BULL = {"UPLOAD_INFO_DETAIL_ID": 999001, "UPLOAD_INFO_ID": 888001, "XBRL_INSTANC
 
 def _clean(engine):
     with engine.begin() as c:
-        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID == 999001))
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999001, 999002])))
         c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN.in_(["document_pdf", "xbrl_instance"])))
         c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN.in_(["document_pdf", "xbrl_instance"])))
 
@@ -134,3 +140,37 @@ def test_bad_pdf_skips(tmp_path, monkeypatch):
     assert p is None              # 不回填
     assert ncat == 0              # 不归档不登记
     assert not (tmp_path / "document_pdf").exists()  # 不落盘
+
+
+BULL2 = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999002, "UPLOAD_INFO_ID": 888002}
+
+
+def test_mixed_rows_poison_signal(tmp_path, monkeypatch):
+    """混合行: 好行归档登记回填与毒行留痕同批共存。
+    毒行台账入批次 ERROR_MSG("invalid docs skipped", 含 instanceid), 批次仍 DONE;
+    计数 ROWS_DONE=成功归档数(1) / REQUESTS_DONE=扫描行数(2)。"""
+    import funddm.collectors.document_pdf as dpdf
+    monkeypatch.setattr(dpdf, "_MIN_BYTES", 100)
+    engine = get_engine()
+    _clean(engine)
+    with engine.begin() as c:
+        insert_rows(c, t_bulletin, [BULL, BULL2], ["PDF_PATH", "XBRL_PATH"])
+    fc = FakeClient({888001: _tiny_pdf(), 888002: b"%PDF-garbage"})  # 888002 仅 12B < 100 必败
+    s = type("S", (), {"base_url": BASE})()
+    n = pdf_backlog(engine, fc, str(tmp_path), s, limit=10)
+    assert n == 1
+    with engine.begin() as c:
+        pmap = {r["udid"]: r["p"] for r in c.execute(sa.text(
+            "SELECT UPLOAD_INFO_DETAIL_ID udid, PDF_PATH p FROM eid_bulletin "
+            "WHERE UPLOAD_INFO_DETAIL_ID IN (999001, 999002)")).mappings().all()}
+        ncat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
+                                 "WHERE DOMAIN='document_pdf'")).scalar()
+        b = c.execute(sa.text("SELECT STATUS, ERROR_MSG, ROWS_DONE, REQUESTS_DONE "
+                              "FROM eid_crawl_batch WHERE DOMAIN='document_pdf'")).mappings().one()
+    assert pmap[999001] and "888001.pdf" in pmap[999001]   # 好行回填
+    assert pmap[999002] is None                            # 毒行不回填
+    assert ncat == 1                                       # 只登记好行
+    assert b["STATUS"] == "DONE"
+    assert "invalid docs skipped" in (b["ERROR_MSG"] or "") and "888002" in (b["ERROR_MSG"] or "")
+    assert b["ROWS_DONE"] == 1 and b["REQUESTS_DONE"] == 2
+    assert len(fc.calls) == 3  # 好行 1 次 + 毒行首下+重下共 2 次

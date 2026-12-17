@@ -4,7 +4,12 @@
 instance_html_view → 有效性校验(HTTP 200 且 ≥1024 字节)→ RawStore 归档
 → eid_raw_fetch_catalog 登记(每下载文件一行, ODKU 幂等)→ 回填
 eid_bulletin.XBRL_PATH。批次/登记/回填契约与 document_pdf 相同(_register
-复用), 仅校验规则/存储域/端点不同。校验失败重下 1 次后放弃并 log.error。
+复用), 仅校验规则/存储域/端点不同。
+
+异常边界与毒行台账同 document_pdf: 循环异常→批次 FAILED + 摘要, 终态在
+finally 写出(finish 失败不外抛); 毒行(重下 1 次后仍校验失败)入 ERROR_MSG
+("invalid docs skipped: ...") 供运维补查, 不中止批次。收尾写计数:
+ROWS_DONE=成功归档数, REQUESTS_DONE=本批扫描行数。
 """
 from __future__ import annotations
 
@@ -13,7 +18,7 @@ import logging
 import sqlalchemy as sa
 
 from funddm.collectors.document_pdf import _register
-from funddm.db.dao import get_or_create_batch, finish_batch
+from funddm.db.dao import get_or_create_batch, update_batch_cursor, finish_batch
 from funddm.eid.endpoints import ENDPOINTS
 from funddm.raw_store import RawStore
 
@@ -41,27 +46,43 @@ def xbrl_backlog(engine, client, data_root: str, settings, limit: int = 200) -> 
     with engine.begin() as c:
         batch = get_or_create_batch(c, "xbrl_instance", {"mode": "pending", "n": len(rows)})
     done = 0
-    for r in rows:
-        params = {"instanceid": r["iid"], "uploadInfoDetailId": r["udid"]}
-        res = client.get(ENDPOINTS["xbrl_view"], params)
-        ok = _valid(res)
-        if not ok:  # 校验失败重下 1 次
+    failures: list[tuple[int, int]] = []  # 毒行台账 (instanceid, bytes)
+    status, error = "DONE", None
+    try:
+        for r in rows:
+            params = {"instanceid": r["iid"], "uploadInfoDetailId": r["udid"]}
             res = client.get(ENDPOINTS["xbrl_view"], params)
             ok = _valid(res)
-        if not ok:
-            log.error("bad xbrl instanceid=%s (%d bytes, http %s) after retry",
-                      r["iid"], len(res.content), res.status_code)
-            continue
-        url = settings.base_url + ENDPOINTS["xbrl_view"]
-        stored = store.save("xbrl_instance", f"{r['iid']}.html", res.content, meta={
-            "url": url, "params": params, "batch_id": batch["BATCH_ID"],
-            "http_status": res.status_code, "content_type": res.content_type})
-        with engine.begin() as c:
-            _register(c, batch["BATCH_ID"], "xbrl_instance", ENDPOINTS["xbrl_view"], params,
-                      url, res, stored, r["udate"])
-            c.execute(sa.text("UPDATE eid_bulletin SET XBRL_PATH=:p WHERE UPLOAD_INFO_DETAIL_ID=:u"),
-                      {"p": stored.rel_path, "u": r["udid"]})
-        done += 1
-    with engine.begin() as c:
-        finish_batch(c, batch["BATCH_ID"], "DONE")
+            if not ok:  # 校验失败重下 1 次
+                res = client.get(ENDPOINTS["xbrl_view"], params)
+                ok = _valid(res)
+            if not ok:
+                log.error("bad xbrl instanceid=%s (%d bytes, http %s) after retry",
+                          r["iid"], len(res.content), res.status_code)
+                failures.append((r["iid"], len(res.content)))
+                continue
+            url = settings.base_url + ENDPOINTS["xbrl_view"]
+            stored = store.save("xbrl_instance", f"{r['iid']}.html", res.content, meta={
+                "url": url, "params": params, "batch_id": batch["BATCH_ID"],
+                "http_status": res.status_code, "content_type": res.content_type})
+            with engine.begin() as c:
+                _register(c, batch["BATCH_ID"], "xbrl_instance", ENDPOINTS["xbrl_view"], params,
+                          url, res, stored, r["udate"])
+                c.execute(sa.text("UPDATE eid_bulletin SET XBRL_PATH=:p WHERE UPLOAD_INFO_DETAIL_ID=:u"),
+                          {"p": stored.rel_path, "u": r["udid"]})
+            done += 1
+    except Exception as e:  # noqa: BLE001 — EidFetchError 等, 网络层已重试过, 中止本批
+        status, error = "FAILED", str(e)[:1000]
+        log.exception("xbrl_backlog aborted, batch %s", batch["BATCH_ID"])
+    finally:
+        if failures and status == "DONE":  # 毒行信号; FAILED 时异常摘要优先
+            note = "; ".join(f"instanceid={u} {n}B" for u, n in failures)
+            error = f"invalid docs skipped: {note[:900]}"
+        try:  # 终态写出: 计数 + 状态; 失败不外抛、不掩盖原结果
+            with engine.begin() as c:
+                update_batch_cursor(c, batch["BATCH_ID"], None, rows_done=done,
+                                    requests_done=len(rows))
+                finish_batch(c, batch["BATCH_ID"], status, error)
+        except Exception:  # noqa: BLE001
+            log.exception("finish failed for batch %s", batch["BATCH_ID"])
     return done
