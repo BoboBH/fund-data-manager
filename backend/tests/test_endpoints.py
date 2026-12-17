@@ -1,0 +1,20 @@
+import json
+from funddm.eid.endpoints import build_ao, ENDPOINTS
+
+def test_build_ao_keys():
+    params = build_ao({"reportType": "FB030030", "reportYear": "2025"}, 100, 200)
+    ao = json.loads(params["aoData"])
+    names = {item["name"] for item in ao}
+    assert {"sEcho", "iDisplayStart", "iDisplayLength", "reportType", "reportYear"} <= names
+    start = next(i["value"] for i in ao if i["name"] == "iDisplayStart")
+    length = next(i["value"] for i in ao if i["name"] == "iDisplayLength")
+    assert (start, length) == ("100", "200")
+
+def test_endpoint_paths():
+    assert ENDPOINTS["bulletin_search"] == "/fund/disclose/advanced_search_report.do"
+    assert ENDPOINTS["nav_daily"] == "/fund/disclose/publicDailyReportData.json"
+    assert ENDPOINTS["nav_more"] == "/fund/disclose/getPublicFundJZInfoMore.do"
+    assert ENDPOINTS["dict"] == "/fund/disclose/publicAfficheSearchData.json"
+    assert ENDPOINTS["pdf"] == "/fund/disclose/instance_show_pdf_id.do"
+    assert ENDPOINTS["xbrl_view"] == "/fund/disclose/instance_html_view.do"
+    assert ENDPOINTS["fund_detail"] == "/fund/disclose/fund_detail.do"
