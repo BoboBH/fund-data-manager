@@ -18,8 +18,11 @@ config.set_main_option("sqlalchemy.url", get_settings().db_url)
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
+# disable_existing_loggers=False: 同进程内跑迁移(如测试套件)时, 不得把迁移前
+# 已创建的 funddm.* logger 置为 disabled(否则后续日志全部静默); CLI 进程无既有
+# logger, 两种取值等价。
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # add your model's MetaData object here
 # for 'autogenerate' support
