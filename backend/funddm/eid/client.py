@@ -29,6 +29,7 @@ class EidClient:
         self.log = logging.getLogger("funddm.client")
 
     def get(self, path: str, params: dict | None = None) -> "FetchResult":
+        """返回原始响应(任意状态码);调用方负责校验内容"""
         url = self.base_url + path
         domain = path.strip("/").split("/")[1] if path.count("/") >= 2 else "misc"
         last_err = None
@@ -42,7 +43,7 @@ class EidClient:
                 self.log.warning("attempt %d network error %s %s", attempt + 1, path, last_err)
             else:
                 if resp.status_code not in RETRYABLE:
-                    self._health(domain, path, True, f"HTTP {resp.status_code}")
+                    self._health(domain, path, resp.status_code < 400, f"HTTP {resp.status_code}")
                     return FetchResult(resp.content, resp.status_code,
                                        resp.headers.get("Content-Type", ""), url)
                 last_err = f"HTTP {resp.status_code}"
@@ -55,7 +56,7 @@ class EidClient:
     def get_json(self, path: str, params: dict | None = None) -> dict:
         r = self.get(path, params)
         try:
-            return json.loads(r.content.decode("utf-8"))
+            return json.loads(r.content)
         except ValueError as e:
             raise EidFetchError(f"{path} non-JSON body ({r.content_type}): {e}") from e
 
