@@ -20,9 +20,25 @@ def test_nav_rows_to_db_shape():
             "ASSET_NAV","GAIN_PER","GAIN_PER_WAN","SEVEN_DAY_YIELD","UPLOAD_DATE","FETCH_ID"} <= set(r0)
     assert r0["CLASS_CODE"]  # 来自 classification.code，非空
     assert r0["FETCH_ID"] == 1
+    assert nav[0]["SHARE_NAV"] is None and nav[0]["UPLOAD_DATE"] is None  # 探针行0数值为空 → None
     f0 = funds[0]
     assert f0["INFO_STATUS"] == "SKELETON" and f0["FUND_CODE"]
     assert registry[0]["SOURCE_DOMAIN"] == "nav_snapshot" and registry[0]["SOURCE_BATCH_ID"] == "B1"
+
+def test_nav_dedupes_fund_rows():
+    """funds/registry 按 EID_FUND_ID 首见去重；nav 行不去重。"""
+    _, rows = parse_nav_page(load("daily_nav.json"))
+    nav, funds, registry = nav_rows_to_db(rows, source_batch_id="B1", fetch_id=1)
+    assert len(funds) == len({f["EID_FUND_ID"] for f in funds})
+    assert len(registry) == len({r["EID_FUND_ID"] for r in registry})
+    f88 = next(f for f in funds if f["EID_FUND_ID"] == "88")
+    assert f88["FUND_CODE"] == "050004"  # 首见=master 份额（后见 016751 为 C 类，不覆盖）
+    assert f88["SHORT_NAME"] == "博时精选混合"  # 无份额后缀名称
+
+def test_bulletin_xbrl_id_int_coercion():
+    row = {"uploadInfoDetailId": 999, "idStr": "12345"}  # idStr 为字符串
+    db = bulletin_row_to_db(row, fetch_id=1)
+    assert db["XBRL_INSTANCE_ID"] == 12345 and isinstance(db["XBRL_INSTANCE_ID"], int)
 
 def test_parse_bulletin_page_from_probe():
     payload = load("affiche_q3.json")

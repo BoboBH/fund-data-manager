@@ -1,4 +1,9 @@
-"""EID 响应 → 业务行。字段映射依据 2026-12-17 探针实测（设计文档 §2）。"""
+"""EID 响应 → 业务行。字段映射依据 2026-12-17 探针实测（设计文档 §2）。
+
+nav_rows_to_db 返回的 funds/registry 按 EID_FUND_ID 首见去重（first-wins，
+探针行序为 master 份额在前，保留无份额后缀的名称/代码）；nav 行不去重
+（每份额类一行，唯一键含 CLASS_CODE）。
+"""
 from __future__ import annotations
 
 def _num(v):
@@ -18,11 +23,12 @@ def parse_nav_page(payload: dict) -> tuple[int, list[dict]]:
 def nav_rows_to_db(rows: list[dict], source_batch_id: str, fetch_id: int):
     """返回 (nav_rows, fund_rows, registry_rows)。"""
     nav, funds, registry = [], [], []
+    seen_funds: set = set()
     for r in rows:
         fund = r.get("fund") or {}
         fid = _s(fund.get("idStr")) or _s(r.get("fundidStr"))
         code = _s(r.get("code"))
-        if not fid or not code:
+        if not fid or not code or not _s(r.get("valuationDate")):
             continue
         cls = (r.get("classification") or {}).get("code") or "-"
         nav.append({
@@ -36,11 +42,13 @@ def nav_rows_to_db(rows: list[dict], source_batch_id: str, fetch_id: int):
             "SEVEN_DAY_YIELD": _num(r.get("yearSevenDayYieldRate")),
             "UPLOAD_DATE": _s(r.get("uploadDate")), "FETCH_ID": fetch_id,
         })
-        funds.append({"EID_FUND_ID": fid, "FUND_CODE": code, "SHORT_NAME": _s(r.get("shortName")),
-                      "INFO_STATUS": "SKELETON"})
-        registry.append({"EID_FUND_ID": fid, "FUND_CODE": code, "FUND_NAME": _s(r.get("shortName")),
-                         "SOURCE_DOMAIN": "nav_snapshot", "SOURCE_BATCH_ID": source_batch_id,
-                         "TRACK_FLAG": 1})
+        if fid not in seen_funds:  # first-wins：保留 master 份额的无后缀名称/代码
+            seen_funds.add(fid)
+            funds.append({"EID_FUND_ID": fid, "FUND_CODE": code, "SHORT_NAME": _s(r.get("shortName")),
+                          "INFO_STATUS": "SKELETON"})
+            registry.append({"EID_FUND_ID": fid, "FUND_CODE": code, "FUND_NAME": _s(r.get("shortName")),
+                             "SOURCE_DOMAIN": "nav_snapshot", "SOURCE_BATCH_ID": source_batch_id,
+                             "TRACK_FLAG": 1})
     return nav, funds, registry
 
 def parse_bulletin_page(payload: dict) -> tuple[int, list[dict]]:
