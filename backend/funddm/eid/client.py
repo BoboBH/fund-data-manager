@@ -54,7 +54,10 @@ class EidClient:
         raise EidFetchError(f"{path} failed after 3 attempts: {last_err}")
 
     def get_json(self, path: str, params: dict | None = None) -> dict:
+        """GET 并解析 JSON。缓存最近一次响应于 _last_result；
+        注意辅助请求(如字典)会覆盖——fetch_page 内保持业务请求为最后一次调用。"""
         r = self.get(path, params)
+        self._last_result = r
         try:
             return json.loads(r.content)
         except ValueError as e:
