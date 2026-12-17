@@ -138,6 +138,24 @@ def test_catchup_uses_nav_more(tmp_path):
     assert eps == ["/fund/disclose/getPublicFundJZInfoMore.do"]  # 登记端点随模式
 
 
+def test_catchup_relkey_uses_window_dir(tmp_path):
+    """回归: catchup 窗口末日 == 快照日时, relkey 与 snapshot 的 date 目录同名互相覆盖
+    (当天的补漏页覆盖了快照页/反之)。catchup 落盘目录改为 start__end 窗口目录。"""
+    engine = get_engine()
+    _clean(engine)
+    col, fc = _mk(tmp_path, engine, mode="catchup", date="2026-12-16")
+    stats = col.run()
+    assert stats["status"] == "DONE" and stats["requests"] == 2
+    with engine.begin() as c:
+        paths = c.execute(sa.text("SELECT RAW_PATH FROM eid_raw_fetch_catalog "
+                                  "WHERE DOMAIN='nav_snapshot'")).scalars().all()
+    assert paths
+    assert any("2026-12-10__2026-12-16" in p for p in paths)  # 窗口目录
+    assert not any(p.split("/")[-2] == "2026-12-16" for p in paths)  # 不再落纯日期目录
+    # 磁盘文件确实在窗口目录下
+    disk = list(pathlib.Path(col.store.root).glob("nav_snapshot/2026-12-10__2026-12-16/page_*.json"))
+    assert disk
+
 def test_malformed_row_skipped_and_logged(tmp_path, caplog):
     engine = get_engine()
     _clean(engine)

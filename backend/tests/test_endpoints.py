@@ -10,6 +10,15 @@ def test_build_ao_keys():
     length = next(i["value"] for i in ao if i["name"] == "iDisplayLength")
     assert (start, length) == ("100", "200")
 
+def test_build_ao_mdata_props():
+    params = build_ao({}, 0, 300, icolumns=5,
+                      mdata_props=["fund1", "fund1", "fund1", "fund1", "valuationDate"])
+    ao = json.loads(params["aoData"])
+    md = [i["value"] for i in ao if i["name"].startswith("mDataProp_")]
+    assert md == ["fund1", "fund1", "fund1", "fund1", "valuationDate"]
+    assert not any(i["name"].startswith("mDataProp_")
+                   for i in json.loads(build_ao({}, 0, 200)["aoData"]))  # 缺省不发
+
 def test_endpoint_paths():
     assert ENDPOINTS["bulletin_search"] == "/fund/disclose/advanced_search_report.do"
     assert ENDPOINTS["nav_daily"] == "/fund/disclose/publicDailyReportData.json"

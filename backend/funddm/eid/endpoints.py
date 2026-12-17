@@ -12,7 +12,12 @@ ENDPOINTS = {
 }
 
 def build_ao(extra: dict | None = None, start: int = 0, length: int = 200,
-             icolumns: int = 5) -> dict:
+             icolumns: int = 5, mdata_props: list[str] | None = None) -> dict:
+    """构造 DataTables aoData 参数。
+
+    注意: 净值类端点缺 mDataProp 会被服务端钳制在 ~20 行/页(2026-12-17 实证);
+    公告搜索端点不需要。净值调用方须传 mdata_props(逐列字段名, 数量==icolumns)。
+    """
     ao = [
         {"name": "sEcho", "value": "1"},
         {"name": "iColumns", "value": str(icolumns)},
@@ -20,6 +25,8 @@ def build_ao(extra: dict | None = None, start: int = 0, length: int = 200,
         {"name": "iDisplayStart", "value": str(start)},
         {"name": "iDisplayLength", "value": str(length)},
     ]
+    for i, v in enumerate(mdata_props or []):
+        ao.append({"name": f"mDataProp_{i}", "value": v})
     for k, v in (extra or {}).items():
         ao.append({"name": k, "value": "" if v is None else str(v)})
     return {"aoData": json.dumps(ao, ensure_ascii=False)}

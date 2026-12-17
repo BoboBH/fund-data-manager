@@ -31,7 +31,10 @@ class NavSnapshotCollector(PagedCollector):
                  start_date: str = "", end_date: str = "", **kw):
         super().__init__(*a, **kw)
         self.mode, self.date, self.start_date, self.end_date = mode, date, start_date, end_date
-        self.relkey_date = date or end_date or "unknown"
+        # relkey 目录: snapshot=单日 date; catchup=start__end 窗口目录 —— 窗口末日==快照日
+        # 时二者同名会互相覆盖页面文件(回归: 2026-12-17 当天补漏页覆盖快照页), 故分离。
+        self.relkey_date = (date if mode == "snapshot"
+                            else f"{start_date}__{end_date}") or "unknown"
         # 端点随模式: 登记 ENDPOINT/URL 与退避门控都按实际请求的端点簿记
         self.endpoint = ENDPOINTS["nav_more"] if mode == "catchup" else ENDPOINTS["nav_daily"]
 
@@ -42,6 +45,10 @@ class NavSnapshotCollector(PagedCollector):
     def data_date(self, payload, cursor):
         return self.date or self.end_date or None
 
+    # 净值端点列序: 4×fund1 + valuationDate。缺 mDataProp 时服务端把 iDisplayLength
+    # 钳制回 ~20 行/页(2026-12-17 实证: 带 mDataProp + length=300 → 300 行/页)。
+    MDATA_PROPS = ["fund1", "fund1", "fund1", "fund1", "valuationDate"]
+
     def fetch_page(self, cursor: dict | None):
         start = (cursor or {}).get("start", 0)
         if self.mode == "snapshot":
@@ -50,7 +57,8 @@ class NavSnapshotCollector(PagedCollector):
             extra = {"fundType": "", "fundCompanyShortName": "", "fundCode": "", "fundName": "",
                      "startDate": self.start_date, "endDate": self.end_date}
             url = ENDPOINTS["nav_more"]
-        params = build_ao(extra, start=start, length=self.settings.page_size_nav, icolumns=5)
+        params = build_ao(extra, start=start, length=self.settings.page_size_nav, icolumns=5,
+                          mdata_props=self.MDATA_PROPS)
         self._last_params = params  # 契约: 供基类登记 PARAM_JSON/PARAM_SHA256
         payload = self.client.get_json(url, params)
         total, rows = parse_nav_page(payload)
