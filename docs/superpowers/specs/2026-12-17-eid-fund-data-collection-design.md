@@ -11,11 +11,10 @@
 
 金工团队需要公募基金的基础信息（发行、基金经理、费率等）、净值与规模、季报/年报/半年报数据，用于策略回测研究。数据源选定证监会"资本市场统一信息披露平台"（EID，<http://eid.csrc.gov.cn/fund/disclose/index.html>）——公开、官方、免费。
 
-**目标**：以受控节奏（网站有限流风险）从 EID 平台**按增量方式**尽量完整地采集披露数据，**字节级原样保存**，并维护采集簿记（登记/断点/审计），供下游 master/ETL 消费。**历史数据已存在于用户 master 库，本项目不做任何历史回补**（用户确认，2026-12-17）。
+**目标**：以受控节奏（网站有限流风险）从 EID 平台**按增量方式**尽量完整地采集披露数据，**字节级原样保存**至 Raw Zone，并解析落地为本项目库的 `eid_` 业务表（**采集+落地**；跨源 master 合并归用户 ETL）。维护采集簿记（登记/断点/审计）。**历史数据已存在于用户 master 库，本项目不做任何历史回补**（用户确认，2026-12-17）。
 
 **非目标（明确排除）**：
-- 不做任何业务字段解析入库（净值表、事件表、持仓表等属于下游 master/ETL）
-- 不做 master 数据建模
+- 不做跨源 master 合并（本项目业务表只含 EID 单源数据；多源合并、复权因子计算归用户 ETL/master）
 - 不做历史回补（净值历史、公告历史、历史 PDF/XBRL 均已在用户 master 库覆盖）
 - 不使用模拟浏览器（探针已验证所有目标接口可直连；浏览器方案仅作为接口失效时的预案，不在本期实现）
 - 不对外提供查询服务
@@ -53,15 +52,16 @@
 
 ```
 EID 平台 ──> [采集器 fetcher] ──> Raw Zone（文件系统，字节原样保存）
-                  │
-                  └────> Catalog（MySQL eid_* 表，仅采集簿记：登记/断点/审计）
+                  │                      │
+                  └────> Catalog         └──> [解析器 parser] ──> 业务表（eid_fund_info / eid_fund_nav /
+                       （簿记：登记/断点/审计）                eid_bulletin / eid_event_*，供 ETL 合入 master）
 
-master 库 + ETL（本项目之外） ──读取──> Raw Zone
+master 库 + ETL（本项目之外） ──读取──> 业务表（增量）＋ Raw Zone（原文溯源）
 ```
 
 原则：
-1. **Raw-first**：一切响应字节级落盘，本项目零字段解析入库；目录即索引、文件即真相
-2. **簿记与业务分离**：MySQL 里只有采集簿记表（全部 `eid_` 前缀）
+1. **Raw-first**：一切响应字节级落盘，目录即索引、文件即真相；业务表全部可由 Raw Zone 重建（解析是幂等函数）
+2. **单源落地**：业务表只含 EID 来源数据（全部 `eid_` 前缀），多源合并与派生计算归用户 ETL
 3. **单线程全局限速**：整个进程共享一个限速器，任何时刻只有一个在途请求
 4. **幂等可续采**：SHA256 去重 + 断点游标，任何批次可中断重跑
 
@@ -82,7 +82,7 @@ data/raw/
 - 写入策略：临时文件 + 原子 rename，避免半文件；重跑时按 catalog 中 `CONTENT_SHA256` 命中即跳过
 - 保留策略：Raw Zone 永久保留（PDF/XBRL 不可变）；磁盘告警阈值在配置中声明
 
-## 5. Catalog 表设计（MySQL，全部 `eid_` 前缀）
+## 5. 数据表设计（MySQL，共 11 张，全部 `eid_` 前缀：4 张采集簿记 + 7 张业务表，无物理外键、逻辑外键见注释）
 
 通用规范（用户全局标准）：表名小写、字段名大写且带 COMMENT、至少一个唯一键且其字段 NOT NULL、每表含 `TIME_ADD TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` 与 `TIME_UPDATE TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`。
 
@@ -163,17 +163,196 @@ UK：`EID_FUND_ID`；普通键：FUND_CODE。
 
 UK：`(DOMAIN, ENDPOINT)`。
 
-DDL 以实施期 migration 脚本为准（本节为字段级规范）。
+### 5.5 业务表（7 张，解析器随每日增量维护，均可由 Raw Zone 重建）
+
+#### `eid_fund_info` — 基金主档表
+
+```sql
+CREATE TABLE `eid_fund_info` (
+  `ID`                  BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `EID_FUND_ID`         VARCHAR(16)      NOT NULL COMMENT 'EID平台内部基金ID(fund.idStr),逻辑外键→eid_fund_registry.EID_FUND_ID',
+  `FUND_CODE`           VARCHAR(16)      NOT NULL COMMENT '基金代码(6位)',
+  `SHORT_NAME`          VARCHAR(256)     NULL COMMENT '基金简称',
+  `FULL_NAME`           VARCHAR(512)     NULL COMMENT '基金全称',
+  `FUND_TYPE_CODE`      VARCHAR(16)      NULL COMMENT '基金类型代码(fundType.code:6020-6010股票型/6020-6040混合型等9类)',
+  `FUND_TYPE_NAME`      VARCHAR(64)      NULL COMMENT '基金类型名称',
+  `OPERATION_TYPE_CODE` VARCHAR(16)      NULL COMMENT '运作方式代码(operationType.code)',
+  `OPERATION_TYPE_NAME` VARCHAR(64)      NULL COMMENT '运作方式名称(开放式/封闭式等)',
+  `FOUND_DATE`          DATE             NULL COMMENT '基金成立日(合同生效日,fund.foundDate)',
+  `ORGAN_NAME`          VARCHAR(256)     NULL COMMENT '管理人简称(organName)',
+  `CUSTODIAN_NAME`      VARCHAR(256)     NULL COMMENT '托管人名称(来自详情页)',
+  `MGMT_FEE_RATE`       DECIMAL(10,6)    NULL COMMENT '管理费年费率(%),来自详情页解析',
+  `CUSTODY_FEE_RATE`    DECIMAL(10,6)    NULL COMMENT '托管费年费率(%),来自详情页解析',
+  `SALES_FEE_RATE`      DECIMAL(10,6)    NULL COMMENT '销售服务费年费率(%),货基/债基适用,来自详情页解析',
+  `MANAGER_NAME`        VARCHAR(256)     NULL COMMENT '现任基金经理(详情页文本,多人逗号分隔)',
+  `TIME_ADD`            TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '行创建时间',
+  `TIME_UPDATE`         TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UK_EID_FUND_ID` (`EID_FUND_ID`),
+  KEY `IDX_FUND_CODE` (`FUND_CODE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金主档表(净值快照+详情页合并刷新,供下游ETL合入master)';
+```
+
+#### `eid_fund_nav` — 基金净值表（日频，含规模）
+
+```sql
+CREATE TABLE `eid_fund_nav` (
+  `ID`             BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `EID_FUND_ID`    VARCHAR(16)      NOT NULL COMMENT 'EID平台内部基金ID(fund.idStr),逻辑外键→eid_fund_info.EID_FUND_ID',
+  `FUND_CODE`      VARCHAR(16)      NOT NULL COMMENT '基金代码',
+  `CLASS_CODE`     VARCHAR(16)      NOT NULL DEFAULT '-' COMMENT '份额等级代码(classification.code如2030-1030;无份额分级置-)',
+  `VALUATION_DATE` DATE             NOT NULL COMMENT '净值估值日',
+  `SHARE_NAV`      DECIMAL(20,8)    NULL COMMENT '单位净值(shareNetValue)',
+  `TOTAL_NAV`      DECIMAL(20,8)    NULL COMMENT '累计净值(totalNetValue)',
+  `ASSET_NAV`      DECIMAL(20,4)    NULL COMMENT '资产净值(日频规模;计量单位以平台原始值为准,冒烟时核实,部分基金为空)',
+  `GAIN_PER`       DECIMAL(12,6)    NULL COMMENT '日增长率%(gainPer)',
+  `GAIN_PER_WAN`   DECIMAL(20,8)    NULL COMMENT '万份收益(货币基金,gainPerWan)',
+  `SEVEN_DAY_YIELD` DECIMAL(12,6)   NULL COMMENT '7日年化收益率%(货币基金,yearSevenDayYieldRate)',
+  `UPLOAD_DATE`    DATE             NULL COMMENT '披露日期(uploadDate)',
+  `FETCH_ID`       BIGINT UNSIGNED  NOT NULL COMMENT '来源抓取记录,逻辑外键→eid_raw_fetch_catalog.ID(审计溯源)',
+  `TIME_ADD`       TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '行创建时间',
+  `TIME_UPDATE`    TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UK_FUND_CLASS_DATE` (`EID_FUND_ID`, `CLASS_CODE`, `VALUATION_DATE`),
+  KEY `IDX_VALUATION_DATE` (`VALUATION_DATE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金净值表(每日增量,含资产净值规模与货币基金收益指标)';
+```
+
+#### `eid_bulletin` — 公告明细表（全类型公告 + 文件路径，事件表与 ETL 的枢纽）
+
+```sql
+CREATE TABLE `eid_bulletin` (
+  `ID`                   BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `UPLOAD_INFO_DETAIL_ID` BIGINT UNSIGNED NOT NULL COMMENT '平台披露明细ID(平台侧唯一,本表业务主键)',
+  `UPLOAD_INFO_ID`       BIGINT UNSIGNED  NULL COMMENT '平台披露批次ID(PDF行的instanceid,PDF下载入参)',
+  `XBRL_INSTANCE_ID`     BIGINT UNSIGNED  NULL COMMENT 'XBRL实例ID(tableName≠PDF行的idStr,XBRL视图入参)',
+  `FUND_ID`              VARCHAR(16)      NULL COMMENT 'EID基金ID,逻辑外键→eid_fund_info(公司级公告可为空)',
+  `FUND_CODE`            VARCHAR(16)      NULL COMMENT '基金代码(公司级公告为空)',
+  `FUND_SHORT_NAME`      VARCHAR(256)     NULL COMMENT '基金简称',
+  `ORGAN_NAME`           VARCHAR(256)     NULL COMMENT '管理人简称',
+  `REPORT_CODE`          VARCHAR(16)      NOT NULL COMMENT '公告类型代码(FB030030/FC100050等127类,字典见dictionary域)',
+  `REPORT_NAME`          VARCHAR(512)     NOT NULL COMMENT '公告标题',
+  `REPORT_DESC`          VARCHAR(128)     NULL COMMENT '公告类型描述(如第三季度报告)',
+  `REPORT_YEAR`          VARCHAR(8)       NULL COMMENT '报告年度',
+  `UPLOAD_DATE`          DATE             NULL COMMENT '平台上传日期(本表数据日期,ETL增量依据)',
+  `REPORT_SEND_DATE`     DATE             NULL COMMENT '公告发布日期',
+  `TABLE_NAME`           VARCHAR(8)       NULL COMMENT '载体类型:PDF/XBRL',
+  `CORRECTIONS_NUM`      INT              NOT NULL DEFAULT 0 COMMENT '更正次数(>0表示存在更正公告,择新逻辑归ETL)',
+  `PDF_PATH`             VARCHAR(512)     NULL COMMENT 'Raw Zone PDF文件相对路径(下载成功后回填)',
+  `XBRL_PATH`            VARCHAR(512)     NULL COMMENT 'Raw Zone XBRL视图文件相对路径(XBRL行,抓取成功后回填)',
+  `FETCH_ID`             BIGINT UNSIGNED  NULL COMMENT '索引来源抓取记录,逻辑外键→eid_raw_fetch_catalog.ID',
+  `TIME_ADD`             TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '行创建时间',
+  `TIME_UPDATE`          TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UK_UPLOAD_INFO_DETAIL_ID` (`UPLOAD_INFO_DETAIL_ID`),
+  KEY `IDX_REPORT_CODE_DATE` (`REPORT_CODE`, `UPLOAD_DATE`),
+  KEY `IDX_FUND_CODE` (`FUND_CODE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID公告明细表(全类型公告+PDF/XBRL文件索引,事件表与ETL的来源)';
+```
+
+#### `eid_event_manager` — 基金经理变更事件表（解析 FC100050）
+
+```sql
+CREATE TABLE `eid_event_manager` (
+  `ID`                 BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `ANNOUNCE_DETAIL_ID` BIGINT UNSIGNED  NOT NULL COMMENT '来源公告明细ID,逻辑外键→eid_bulletin.UPLOAD_INFO_DETAIL_ID',
+  `EID_FUND_ID`        VARCHAR(16)      NULL COMMENT 'EID基金ID,逻辑外键→eid_fund_info.EID_FUND_ID',
+  `FUND_CODE`          VARCHAR(16)      NULL COMMENT '基金代码',
+  `FUND_SHORT_NAME`    VARCHAR(256)     NULL COMMENT '基金简称(公告标题中提取)',
+  `CHANGE_TYPE`        VARCHAR(16)      NOT NULL COMMENT '变动类型:新任/离任/增聘/解聘/其他',
+  `MANAGER_NAME`       VARCHAR(128)     NOT NULL COMMENT '基金经理姓名',
+  `CHANGE_DATE`        DATE             NULL COMMENT '变动日期(公告披露的变动/生效日期)',
+  `CONFIDENCE`         VARCHAR(8)       NOT NULL DEFAULT 'LOW' COMMENT '解析置信度:HIGH标题规则命中/MEDIUM正文正则/LOW待人工复核',
+  `PARSE_NOTE`         VARCHAR(256)     NULL COMMENT '解析备注(命中规则名/上下文片段)',
+  `TIME_ADD`           TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '行创建时间',
+  `TIME_UPDATE`        TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UK_ANNOUNCE_MANAGER_TYPE` (`ANNOUNCE_DETAIL_ID`, `MANAGER_NAME`, `CHANGE_TYPE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金经理变更事件表(FC100050公告解析,低置信度留人工复核)';
+```
+
+#### `eid_event_fee` — 费率变更事件表（解析 FC140010）
+
+```sql
+CREATE TABLE `eid_event_fee` (
+  `ID`                 BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `ANNOUNCE_DETAIL_ID` BIGINT UNSIGNED  NOT NULL COMMENT '来源公告明细ID,逻辑外键→eid_bulletin.UPLOAD_INFO_DETAIL_ID',
+  `EID_FUND_ID`        VARCHAR(16)      NULL COMMENT 'EID基金ID,逻辑外键→eid_fund_info.EID_FUND_ID',
+  `FUND_CODE`          VARCHAR(16)      NULL COMMENT '基金代码',
+  `FUND_SHORT_NAME`    VARCHAR(256)     NULL COMMENT '基金简称(公告标题中提取)',
+  `FEE_TYPE`           VARCHAR(16)      NOT NULL COMMENT '费用类型:管理费/托管费/销售服务费/申购费/赎回费/认购费/其他',
+  `OLD_RATE`           DECIMAL(12,6)    NULL COMMENT '变更前费率(%),正文无法提取时为空',
+  `NEW_RATE`           DECIMAL(12,6)    NULL COMMENT '变更后费率(%)',
+  `EFFECT_DATE`        DATE             NULL COMMENT '生效日期',
+  `CONFIDENCE`         VARCHAR(8)       NOT NULL DEFAULT 'LOW' COMMENT '解析置信度:HIGH标题规则命中/MEDIUM正文正则/LOW待人工复核',
+  `PARSE_NOTE`         VARCHAR(256)     NULL COMMENT '解析备注(命中规则名/上下文片段)',
+  `TIME_ADD`           TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '行创建时间',
+  `TIME_UPDATE`        TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UK_ANNOUNCE_FEE_TYPE` (`ANNOUNCE_DETAIL_ID`, `FEE_TYPE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID费率变更事件表(FC140010公告解析,低置信度留人工复核)';
+```
+
+#### `eid_event_dividend` — 基金分红事件表（FC130050/FC130060 公告解析 + getDividendInfo 接口）
+
+```sql
+CREATE TABLE `eid_event_dividend` (
+  `ID`                 BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `ANNOUNCE_DETAIL_ID` BIGINT UNSIGNED  NOT NULL DEFAULT 0 COMMENT '来源公告明细ID,逻辑外键→eid_bulletin.UPLOAD_INFO_DETAIL_ID;0表示非公告来源(如getDividendInfo接口)',
+  `SOURCE_TYPE`        VARCHAR(16)      NOT NULL DEFAULT 'ANNOUNCE' COMMENT '记录来源:ANNOUNCE公告解析/DIVAPI getDividendInfo结构化接口',
+  `EID_FUND_ID`        VARCHAR(16)      NOT NULL COMMENT 'EID基金ID,逻辑外键→eid_fund_info.EID_FUND_ID',
+  `FUND_CODE`          VARCHAR(16)      NOT NULL COMMENT '基金代码',
+  `FUND_SHORT_NAME`    VARCHAR(256)     NULL COMMENT '基金简称',
+  `DIVIDEND_TYPE`      VARCHAR(16)      NOT NULL DEFAULT 'CASH' COMMENT '分红类型:CASH现金分红/REINVEST红利再投资/货币收益支付(FC130060)',
+  `RECORD_DATE`        DATE             NULL COMMENT '权益登记日',
+  `EX_DATE`            DATE             NOT NULL DEFAULT '1000-01-01' COMMENT '除息日(未解析到时置1000-01-01占位以保唯一键有效)',
+  `PAY_DATE`           DATE             NULL COMMENT '派息日/收益发放日',
+  `PER_UNIT_AMOUNT`    DECIMAL(20,10)   NULL COMMENT '每份派息金额(元/份)',
+  `CONFIDENCE`         VARCHAR(8)       NOT NULL DEFAULT 'LOW' COMMENT '解析置信度:HIGH接口直取/MEDIUM公告正文解析/LOW待人工复核',
+  `PARSE_NOTE`         VARCHAR(256)     NULL COMMENT '解析备注(命中规则/上下文片段)',
+  `TIME_ADD`           TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '行创建时间',
+  `TIME_UPDATE`        TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UK_SRC_ANNOUNCE_FUND_DATE` (`SOURCE_TYPE`, `ANNOUNCE_DETAIL_ID`, `EID_FUND_ID`, `EX_DATE`),
+  KEY `IDX_FUND_CODE` (`FUND_CODE`),
+  KEY `IDX_EX_DATE` (`EX_DATE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金分红事件表(FC130050/FC130060公告解析+getDividendInfo接口,回测复权依据)';
+```
+
+#### `eid_event_split` — 基金份额拆分/折算事件表（解析 FC200040 等）
+
+```sql
+CREATE TABLE `eid_event_split` (
+  `ID`                 BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  `ANNOUNCE_DETAIL_ID` BIGINT UNSIGNED  NOT NULL COMMENT '来源公告明细ID,逻辑外键→eid_bulletin.UPLOAD_INFO_DETAIL_ID',
+  `EID_FUND_ID`        VARCHAR(16)      NOT NULL COMMENT 'EID基金ID,逻辑外键→eid_fund_info.EID_FUND_ID',
+  `FUND_CODE`          VARCHAR(16)      NOT NULL COMMENT '基金代码',
+  `FUND_SHORT_NAME`    VARCHAR(256)     NULL COMMENT '基金简称',
+  `ACTION_TYPE`        VARCHAR(16)      NOT NULL COMMENT '动作类型:SPLIT份额拆分/CONVERT份额折算/OTHER份额变更',
+  `SPLIT_RATIO`        DECIMAL(20,10)   NULL COMMENT '拆分/折算比例(1份拆2.5份记2.5;方向语义在PARSE_NOTE说明)',
+  `BASE_DATE`          DATE             NULL COMMENT '基准日(权益登记/折算基准日)',
+  `EFFECT_DATE`        DATE             NOT NULL DEFAULT '1000-01-01' COMMENT '生效日(未解析到时置1000-01-01占位以保唯一键有效)',
+  `CONFIDENCE`         VARCHAR(8)       NOT NULL DEFAULT 'LOW' COMMENT '解析置信度:HIGH/MEDIUM/LOW待人工复核',
+  `PARSE_NOTE`         VARCHAR(256)     NULL COMMENT '解析备注(比例方向/上下文片段)',
+  `TIME_ADD`           TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '行创建时间',
+  `TIME_UPDATE`        TIMESTAMP        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '行更新时间',
+  PRIMARY KEY (`ID`),
+  UNIQUE KEY `UK_ANNOUNCE_FUND_ACTION` (`ANNOUNCE_DETAIL_ID`, `EID_FUND_ID`, `ACTION_TYPE`, `EFFECT_DATE`),
+  KEY `IDX_FUND_CODE` (`FUND_CODE`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='EID基金份额拆分折算事件表(FC200040等公告解析,份额口径调整依据)';
+```
+
+DDL 以实施期 migration 脚本为准（本节 DDL 即 migration 的蓝本）。共 11 张表：4 簿记 + 7 业务，全部 `eid_` 前缀、无物理外键（逻辑外键见注释）。
 
 ## 6. 采集域清单与优先级
 
 | 优先级 | 域 | 端点 | 增量策略 |
 |---|---|---|---|
-| P0 | 每日净值快照 | publicDailyReportData.json（D 日）+ getPublicFundJZInfoMore.do（补漏） | 每交易日抓 D 日快照（~122 页）；另设 D-1~D-2 补漏窗口覆盖 QDII 等延迟披露 |
-| P0 | 公告索引 | advanced_search_report.do | 每自然日按 uploadDate 滚动窗口（默认近 2 个自然日，自动覆盖节假日后集中披露） |
-| P0 | 披露文档 PDF | instance_show_pdf_id.do | 新索引行中全类型（FA/FB/FC）PDF 即时下载——含经理变更/费率变更等事件公告，保证 master 有据可依 |
-| P1 | XBRL 实例 | instance_html_view.do | 新索引行中 tableName≠PDF 的行即时抓取 |
-| P1 | 基金详情页 | fund_detail.do | 新基金发现时抓一次；周期性全刷默认关闭（可选季度任务） |
+| P0 | 每日净值快照 | publicDailyReportData.json（D 日）+ getPublicFundJZInfoMore.do（补漏） | 每交易日抓 D 日快照（~122 页）；另设 D-1~D-2 补漏窗口覆盖 QDII 等延迟披露；解析 upsert `eid_fund_nav` |
+| P0 | 公告索引 | advanced_search_report.do | 每自然日按 uploadDate 滚动窗口（默认近 2 个自然日，自动覆盖节假日后集中披露）；入库 `eid_bulletin` 并触发事件解析（FC100050/FC140010/FC130050/FC130060/FC200040） |
+| P0 | 披露文档 PDF | instance_show_pdf_id.do | 新索引行中全类型（FA/FB/FC）PDF 即时下载——含经理变更/费率变更等事件公告，保证 master 有据可依；下载后回填 `eid_bulletin.PDF_PATH` |
+| P1 | XBRL 实例 | instance_html_view.do | 新索引行中 tableName≠PDF 的行即时抓取；抓取后回填 `eid_bulletin.XBRL_PATH` |
+| P1 | 基金详情页 | fund_detail.do | 新基金发现时抓一次并刷新 `eid_fund_info`；周期性全刷默认关闭（可选季度任务） |
 | P2（暂缓） | 互认基金 / 基金公司公告 / 分红 / 托管人 | 端点普查后定 | 用户确认暂不需要（2026-12-17），仅保留框架占位 |
 
 端点普查仍然必要但范围收窄：仅对 P0/P1 端点做参数与分页行为验证；P2 域挂起，待用户需要时再普查接入。
@@ -198,10 +377,10 @@ DDL 以实施期 migration 脚本为准（本节为字段级规范）。
 
 | 任务 | 时刻 | 动作 |
 |---|---|---|
-| nav_snapshot | 交易日 20:05 | D 日快照全量分页（~122 页）→ nav_snapshot/ |
-| nav_catchup | 交易日 20:25 | D-1~D-2 补漏窗口（getPublicFundJZInfoMore.do，按日期过滤），覆盖 QDII 等延迟披露 |
-| bulletin_daily | 每自然日 21:35 | uploadDate∈[D-1, D] 窗口按公告类型分片 → bulletin_index/；新行的 PDF（FA/FB/FC 全类型）与 XBRL 实例即时抓取 |
-| fund_registry_sync | 随 bulletin_daily 末尾 | 从当日快照/索引行登记新基金；新基金详情页抓一次 |
+| nav_snapshot | 交易日 20:05 | D 日快照全量分页（~122 页）→ nav_snapshot/ → 解析 upsert `eid_fund_nav` |
+| nav_catchup | 交易日 20:25 | D-1~D-2 补漏窗口（getPublicFundJZInfoMore.do，按日期过滤），覆盖 QDII 等延迟披露 → 同上入库 |
+| bulletin_daily | 每自然日 21:35 | uploadDate∈[D-1, D] 窗口按公告类型分片 → bulletin_index/ → 解析 upsert `eid_bulletin`；新行的 PDF（FA/FB/FC 全类型）与 XBRL 实例即时抓取并回填路径；对事件类公告（FC100050/FC140010/FC130050/FC130060/FC200040）做解析入库 |
+| fund_registry_sync | 随 bulletin_daily 末尾 | 从当日快照/索引行登记新基金；新基金详情页抓取后解析刷新 `eid_fund_info` |
 | weekly_dict | 周六 09:00 | 字典域刷新 |
 | quarterly_detail | 每季（默认关闭） | fund_detail 全量刷新（用户需要现行费率/经理快照时开启） |
 
@@ -247,7 +426,8 @@ fund-data-manager/
 ├── src/funddm/
 │   ├── eid/client.py             # 限速 HTTP 客户端（全局单线程+抖动+退避+健康簿记）
 │   ├── eid/endpoints.py          # aoData 协议封装（已验证端点）
-│   ├── eid/parsers.py            # 仅游标/行元数据提取（供采集遍历，非业务解析）
+│   ├── eid/parsers.py            # 响应解析：游标遍历 + 净值/公告行 → 业务表模型
+│   ├── eid/extractors.py         # 事件提取：FC100050/FC140010/FC130050/FC130060/FC200040 标题+PDF文本规则（CONFIDENCE 分级）
 │   ├── raw_store.py              # 路径规则/meta/SHA256/原子写
 │   ├── db/                       # eid_* 表 DDL + DAO
 │   ├── collectors/               # 每采集域一个模块，统一基类（游标→抓→存→登记→断点）
@@ -272,9 +452,12 @@ fund-data-manager/
 | 集合计划等纯 PDF 基金（无 XBRL） | 属正常差异，索引域照收，不特殊处理 |
 | 用户浏览器打不开 XBRL 报告 | 用户复核确认：为站点脚本跳转链路问题，直接访问最终 URL（`instance_html_view.do?instanceid=…`）可正常打开；探针直连亦为 200 直返无重定向。本方案直接命中最终 URL，不经页面脚本，无影响 |
 | QDII 等净值延迟披露（T+1/T+2） | nav_catchup 每交易日补 D-1~D-2 窗口，天然覆盖 |
+| 事件解析准确性（标题/正文规则） | CONFIDENCE 三级标记 + PARSE_NOTE 留上下文；LOW 置信度行仅入库不外推，人工复核后修正规则 |
+| ASSET_NAV 计量单位与空值 | 冒烟时抽样核实平台原始计量；空值属平台侧常态，ETL 侧按需回补 |
 | 下游 ETL 与采集器并发写 catalog | 不同字段（ETL_STATUS 由 ETL 写，其余由采集器写）；ON DUPLICATE KEY UPDATE 按字段更新；冲突概率极低且幂等 |
 
 ## 13. 二期展望（本文档仅占位）
 
-- XBRL 实例的下游解析属 ETL 侧；若后续需要，可另立项目做 XBRL→结构化表
-- 暂缓域接入（互认基金、公司公告、分红、托管人）：用户确认暂不需要，需要时按本设计模式普查接入
+- XBRL 实例的深度解析（季报持仓/财务指标表）如后续需要，在本项目 `xbrl_instance` raw 基础上加解析器即可
+- 暂缓域接入（互认基金、公司公告、托管人）：用户确认暂不需要，需要时按本设计模式普查接入
+- 分红结构化接口 `getDividendInfo.do`：端点普查验证参数后接入 `eid_event_dividend`（SOURCE_TYPE=DIVAPI，高置信）
