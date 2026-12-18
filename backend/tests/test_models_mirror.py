@@ -1,34 +1,36 @@
 """models.py 与 alembic DDL 镜像一致性锁定测试。
 
-契约:新增/修改表必须同时更新 alembic/versions/0001_init.py 的 DDL 与
-funddm/db/models.py 的 Table 定义,两边表名、列名与列顺序完全一致。
-本测试直接解析迁移文件中的 SQL 字符串,不依赖活动数据库。
+契约:新增/修改表必须同时更新 alembic/versions/ 下的迁移 DDL(0001_init.py 起
+按序号全部纳入)与 funddm/db/models.py 的 Table 定义,两边表名、列名与列顺序
+完全一致。本测试直接解析迁移文件中的 SQL 字符串,不依赖活动数据库。
 """
 import importlib.util
 import re
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
-MIGRATION = BASE / "alembic" / "versions" / "0001_init.py"
+MIGRATIONS = sorted((BASE / "alembic" / "versions").glob("0*.py"))
+EXPECTED_TABLES = 11 + 1  # 0001 的 11 张 eid_* 表 + 0002 的 fund_shareclass_info
 
 
 def _parse_tables() -> dict[str, list[str]]:
-    """从 0001_init.py 的 DDL 列表解析 {表名: [列名,...]}(按 DDL 出现顺序)。"""
-    spec = importlib.util.spec_from_file_location("migration_0001", MIGRATION)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    """解析全部迁移文件的 DDL 列表为 {表名: [列名,...]}(按文件序×DDL 出现顺序)。"""
     tables: dict[str, list[str]] = {}
-    for sql in mod.DDL:
-        name = re.match(r"CREATE TABLE `(\w+)`", sql).group(1)
-        # 列定义行均以反引号列名开头;PRIMARY KEY/UNIQUE KEY/KEY 行以关键字开头,天然排除
-        cols = re.findall(r"^\s*`(\w+)`", sql, re.M)
-        tables[name] = cols
+    for m in MIGRATIONS:
+        spec = importlib.util.spec_from_file_location(f"migration_{m.stem}", m)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for sql in mod.DDL:
+            name = re.match(r"CREATE TABLE `(\w+)`", sql).group(1)
+            # 列定义行均以反引号列名开头;PRIMARY KEY/UNIQUE KEY/KEY 行以关键字开头,天然排除
+            cols = re.findall(r"^\s*`(\w+)`", sql, re.M)
+            tables[name] = cols
     return tables
 
 
 def test_models_mirror_ddl():
     parsed = _parse_tables()
-    assert len(parsed) == 11, f"迁移 DDL 应含 11 张表,实际 {len(parsed)}"
+    assert len(parsed) == EXPECTED_TABLES, f"迁移 DDL 应含 {EXPECTED_TABLES} 张表,实际 {len(parsed)}"
 
     from funddm.db import models
 

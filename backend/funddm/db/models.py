@@ -1,4 +1,4 @@
-"""SQLAlchemy Core 表定义(11 张 eid_* 表,与 alembic 0001 基线 DDL 一一对应)。
+"""SQLAlchemy Core 表定义(11 张 eid_* 表 + 1 张份额主档,与 alembic 0001/0002 DDL 一一对应)。
 
 约定:
 - 列名用数据库大写原名;
@@ -195,5 +195,19 @@ t_event_split = Table("eid_event_split", metadata,
     Column("EFFECT_DATE", Date, nullable=False),
     Column("CONFIDENCE", String(8), nullable=False),
     Column("PARSE_NOTE", String(256)),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
+
+# ---------- 份额级主档(业务主档;表名无 eid_ 前缀为用户指定,非 EID 镜像表) ----------
+
+t_shareclass = Table("fund_shareclass_info", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("CODE", String(16), nullable=False),
+    Column("EID_FUND_ID", String(16), nullable=False),
+    Column("CLASS_CODE", String(16), nullable=False),
+    Column("NAME", String(256)),
+    Column("SHARE_SEQ", String(8)),
+    Column("EXCHANGE", String(16)),
+    Column("INCEPTION_DATE", Date),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
 )

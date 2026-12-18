@@ -42,6 +42,8 @@ def main():
     p6 = sub.add_parser("fund-info-backfill"); p6.add_argument("--limit", type=int, default=200)
     p7 = sub.add_parser("events-parse"); p7.add_argument("--lookback", type=int, default=3)
     p8 = sub.add_parser("weekly-dict")
+    p9 = sub.add_parser("shareclass-refresh",
+                        help="扫描 raw nav_snapshot 重建 fund_shareclass_info 份额主档(无真站请求)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -87,6 +89,9 @@ def main():
     elif args.cmd == "weekly-dict":
         from funddm.collectors.dictionary import weekly_dict
         stats = weekly_dict(engine, client, s.data_root)
+    elif args.cmd == "shareclass-refresh":
+        from funddm.collectors.shareclass import shareclass_refresh
+        stats = shareclass_refresh(engine, s.data_root)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码
