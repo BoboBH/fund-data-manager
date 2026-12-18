@@ -119,3 +119,9 @@ WHERE b.REPORT_CODE='FC100050' AND b.PDF_PATH IS NOT NULL
 端点退避状态：`SELECT * FROM eid_endpoint_health WHERE BACKOFF_UNTIL > NOW();`
 （连续失败按 30s→5m→30m 梯度退避；让路发生在批次开始——PagedCollector 系与
 三类 backlog 任务查询此表后整批跳过（`SKIPPED_BACKOFF`），`EidClient` 单请求内不咨询。）
+
+## 平台特性备忘(实证 2026-12-17/18)
+- **净值端点夜间重建窗口**: 每晚 21~22 点前后 `iTotalDisplayRecords` 与可查询行数剧烈缩水(实测 192,270→10,800), 夜间禁止拉净值, 白天补全
+- **mDataProp 必带**: 净值端点缺 `mDataProp_0..4` 被钳制 ~20 行/页(已修复, `build_ao(mdata_props=...)`)
+- **PDF 端点单参数**: `instance_show_pdf_id.do` 只传 `instanceid`; 带任何附加参数会 404
+- **公告搜索日期跨度上限**: 超过约 1~3 个月的窗口静默返回空; 全量历史必须按月窗口切片(见 eid_scripts/index_div_year2.py 模式)
