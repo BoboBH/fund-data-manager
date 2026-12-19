@@ -95,8 +95,23 @@ def test_fee_no_match_low_placeholder():
     assert extract_events("FC140010", "基金日常申购赎回业务公告", "开放日常申购业务。") == []
 
 def test_mgr_unknown_blocklist():
+    # 真实语料调优升级(2026-12): 姓名前置+原因从句的离任句式("X因Y离任")可解析出
+    # 姓名即 HIGH 逐姓名行 —— 旧版此处落 MEDIUM 待人工确认(原因从句干扰捕获)
     rows = extract_events("FC100050", "基金经理变更公告", "王某某因工作变动离任，赵六不再担任本基金基金经理职务。")
-    assert rows[0]["CONFIDENCE"] == "MEDIUM" and rows[0]["MANAGER_NAME"] == "待人工确认"
+    assert {(r["MANAGER_NAME"], r["CHANGE_TYPE"], r["CONFIDENCE"]) for r in rows} == {
+        ("王某某", "离任", "HIGH"), ("赵六", "离任", "HIGH")}
+
+
+def test_mgr_table_layout_real_corpus():
+    # 真实语料表格版式(增聘型 FC100050 主流, 归档 1434943/1616049 实测):
+    # 标签行+值行相邻, 共同管理经理是留任者不是新任, 任职日期=变更生效日
+    text = ("基金经理变更类型\n增聘基金经理\n新任基金经理姓名\n柳世庆\n"
+            "共同管理本基金的其他基金经理姓名\n成雨轩\n2.新任基金经理的相关信息\n"
+            "任职日期\n2026-02-10\n证券从业年限\n18 年")
+    rows = extract_events("FC100050", "中欧远见两年定期开放混合型证券投资基金基金经理变更公告", text)
+    assert {(r["MANAGER_NAME"], r["CHANGE_TYPE"], r["CONFIDENCE"]) for r in rows} == {
+        ("柳世庆", "新任", "HIGH")}
+    assert rows[0]["CHANGE_DATE"] == "2026-02-10"
 
 
 # ---- 真实语料调优(2026-12 归档公告实测): PyMuPDF 文本空白原样保留 ----

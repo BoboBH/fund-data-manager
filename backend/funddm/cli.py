@@ -91,6 +91,16 @@ def main():
     p16.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
     p16.add_argument("--report-code", nargs="*", default=None,
                      help="公告代码(可多个), 如 FC130050 FC130060; 缺省 FC130050")
+    p17 = sub.add_parser("manager-change-pipeline",
+                         help="经理变更公告pipeline(真站): 扫描eid_bulletin近N天FC100050公告"
+                              "(eid_process_log台账防重复, FAILED下轮重试)→逐份确保PDF已下载/复用→"
+                              "解析(表格新任/离任姓名标签+散文聘任/解聘双路)→UK先删后插"
+                              "eid_fund_manager_change_ann→HIGH新任行派生fund_info现任经理快照→"
+                              "台账DONE; 大范围回溯建议按月切片(--start逐月推进)控制单窗口体量")
+    p17.add_argument("--days", type=int, default=7, help="回看天数(缺省7, 起点缺省 today-days)")
+    p17.add_argument("--limit", type=int, default=None,
+                     help="本次最多处理份数(最新优先, 分夜跑; 不下推SQL, DONE行不占名额)")
+    p17.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -168,6 +178,10 @@ def main():
         stats = dividend_pipeline(engine, client, store, s, days=args.days,
                                   start_date=args.start, limit=args.limit,
                                   report_codes=args.report_code)
+    elif args.cmd == "manager-change-pipeline":
+        from funddm.pipelines.manager_change import manager_change_pipeline
+        stats = manager_change_pipeline(engine, client, store, s, days=args.days,
+                                        start_date=args.start, limit=args.limit)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码

@@ -1,7 +1,10 @@
 """五类事件提取：标题+PDF文本规则。
 
 CONFIDENCE 实际阶梯:
-- HIGH: 仅 FC100050 —— 文本固定句式(聘任X担任/解聘X职务)提取到姓名,不要求标题命中
+- HIGH: FC100050 —— 标题含 基金经理+变更词 且 正文解析出姓名(manager_change_parser
+  双路: 表格 新任/离任基金经理姓名 标签 + 散文 聘任X担任/解聘X职务/X不再担任;
+  真实语料调优 2026-12: FC100050 主流为结构化表格版式, 旧散文惰性模式全漏,
+  85 份公告曾全落 LOW/MEDIUM 待人工确认)
 - MEDIUM: 文本提取到数值/日期,或含 离任/解聘/聘任 事件词但姓名未解析出
 - LOW: 无有效数据时的占位行(标题信号或 code 门禁触发),交人工复核,不静默丢失
 已知局限: 否定句式(如"不予解聘")中的"解聘"会被当正向离任事件,靠人工复核兜底。
@@ -11,17 +14,16 @@ CONFIDENCE 实际阶梯:
 内部也有空格("2026 年12 月16 日"),直接对原文匹配大量漏抽(198 份分红仅 20 份抽到
 除息日)。修法(经典中文 PDF 技巧): compact = 去全部空白后匹配,所有模式一律在
 compact 文本上跑;compact 上标签与数值直接相邻,日期自然止于下一标签首字(非数字),
-无需额外防跨标签捕获。
+无需额外防跨标签捕获。FC100050 经理规则已迁移至 manager_change_parser(同
+compact 技巧 + 表格标签路),本模块经 manager_rows() 复用同一套解析。
 """
 from __future__ import annotations
 import re
 
+from funddm.eid.manager_change_parser import manager_rows
+
 _NUM = r"(\d+(?:\.\d+)?)"
 _DATE = r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?"
-_RE_MGR_NAME_NEW = re.compile(r"聘任([一-龥]{2,4}?)(?:先生|女士)?(?:担任)")
-_RE_MGR_NAME_OFF = re.compile(r"解聘([一-龥]{2,4}?)(?:先生|女士)?(?:的)?(?:本基金)?(?:基金经理)?职务?")
-_RE_MGR_OFF = re.compile(r"离任|解聘")
-_RE_MGR_UNKNOWN_BLOCK = re.compile(r"不再|先生|女士|经理|基金|暂|拟")
 _FEE_PAT = re.compile(r"(管理费|托管费|销售服务费|申购费|赎回费)[^。；]{0,30}?由\s*(?<![\d.])" + _NUM + r"\s*%[^。；]{0,10}?调整为\s*(?<![\d.])" + _NUM + r"\s*%")
 # 分红金额模式族(compact 上匹配; per-N 优先于 per-1, 均不命中才看 REIT 总额):
 # - 每10份基金份额所分配金额/派发现金红利X.XX元 → 每份 = X/n
@@ -74,28 +76,9 @@ def _search_date(labels, text):
     return None
 
 def _manager(title, text):
-    t = _compact(text)
-    out = []
-    for m in _RE_MGR_NAME_NEW.finditer(t):
-        out.append({"MANAGER_NAME": m.group(1), "CHANGE_TYPE": "新任", "CONFIDENCE": "HIGH"})
-    for m in _RE_MGR_NAME_OFF.finditer(t):
-        out.append({"MANAGER_NAME": m.group(1), "CHANGE_TYPE": "离任", "CONFIDENCE": "HIGH"})
-    if out:
-        return out
-    if t and (_RE_MGR_OFF.search(t) or "聘任" in t):
-        return [{"MANAGER_NAME": _CN_unknown(t), "CHANGE_TYPE": "其他", "CONFIDENCE": "MEDIUM"}]
-    if "基金经理" in title:
-        return [{"MANAGER_NAME": "待人工确认", "CHANGE_TYPE": "其他", "CONFIDENCE": "LOW"}]
-    return []
-
-def _CN_unknown(text):
-    m = re.search(r"([一-龥]{2,4})(?:先生|女士)?(?:担任|的?职务)", text)
-    if not m:
-        return "待人工确认"
-    name = m.group(1)
-    if _RE_MGR_UNKNOWN_BLOCK.search(name):
-        return "待人工确认"
-    return name
+    """FC100050: 全量委托 manager_change_parser.manager_rows(表格+散文双路,
+    多经理/敬称/生效日期/留任共同经理捕获), 本模块不再维护独立经理模式。"""
+    return manager_rows(text, title)
 
 def _fee(title, text):
     t = _compact(text)

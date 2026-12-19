@@ -1,5 +1,5 @@
 """SQLAlchemy Core 表定义(11 张 eid_* 镜像表 + 份额主档 + 经理人员/管理公司落地表
-+ 通用处理台账, 与 alembic 0001-0008 DDL 一一对应)。
++ 通用处理台账 + 经理变更公告解析表, 与 alembic 0001-0009 DDL 一一对应)。
 
 约定:
 - 列名用数据库大写原名;
@@ -264,6 +264,24 @@ t_mgmt_company = Table("eid_fund_mgmt_company", metadata,
     Column("LEGAL_REP", String(100)),
     Column("WEBSITE", String(200)),
     Column("ADDRESS", String(200)),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
+
+# ---------- 经理变更公告解析表(ManagerChangePipeline 落地;一公告一基金一行,
+# 离任/新任多值顿号分隔;HIGH 行派生 fund_info.MANAGER_NAME 快照,
+# 行本身是 fund_manager_tenure 任职分段的输入) ----------
+
+t_manager_change = Table("eid_fund_manager_change_ann", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("ANNOUNCE_DETAIL_ID", BIGINT, nullable=False),
+    Column("FUND_CODE", String(16), nullable=False),
+    Column("FUND_SHORT_NAME", String(256)),
+    Column("ANNOUNCE_DATE", Date),
+    Column("CHANGE_DATE", Date),
+    Column("OUT_MANAGERS", String(500)),
+    Column("IN_MANAGERS", String(500)),
+    Column("CONFIDENCE", String(8), nullable=False),
+    Column("PARSE_NOTE", String(500)),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
 )
 
