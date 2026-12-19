@@ -1,4 +1,5 @@
-"""SQLAlchemy Core 表定义(11 张 eid_* 表 + 1 张份额主档,与 alembic 0001/0002 DDL 一一对应)。
+"""SQLAlchemy Core 表定义(11 张 eid_* 镜像表 + 份额主档 + 经理人员落地表,
+与 alembic 0001-0004 DDL 一一对应)。
 
 约定:
 - 列名用数据库大写原名;
@@ -209,5 +210,20 @@ t_shareclass = Table("eid_fund_shareclass_info", metadata,
     Column("SHARE_SEQ", String(8)),
     Column("EXCHANGE", String(16)),
     Column("INCEPTION_DATE", Date),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
+
+# ---------- 经理人员落地表(事件派生;GENDER/BIRTH_YEAR/EDUCATION/BIO 为 EID 无源占位列) ----------
+
+t_manager_info = Table("eid_fund_manager_info", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("NAME", String(100), nullable=False),
+    Column("FIRST_SEEN_SOURCE", String(32), nullable=False),
+    Column("FIRST_SEEN_DATE", Date),
+    Column("GENDER", String(1)),
+    Column("BIRTH_YEAR", SmallInteger),
+    Column("EDUCATION", String(30)),
+    Column("BIO", String(4000)),
+    Column("CAREER_START_DATE", Date),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
 )

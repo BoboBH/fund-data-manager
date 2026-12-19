@@ -10,7 +10,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 MIGRATIONS = sorted((BASE / "alembic" / "versions").glob("0*.py"))
-EXPECTED_TABLES = 11 + 1  # 0001 的 11 张 eid_* 表 + 0002 的份额主档(0003 更名 eid_fund_shareclass_info)
+EXPECTED_TABLES = 11 + 2  # 0001 的 11 张 eid_* 表 + 0002 份额主档(0003 更名) + 0004 经理人员落地表
 
 
 def _parse_tables() -> dict[str, list[str]]:

@@ -44,6 +44,8 @@ def main():
     p8 = sub.add_parser("weekly-dict")
     p9 = sub.add_parser("shareclass-refresh",
                         help="扫描 raw nav_snapshot 重建 eid_fund_shareclass_info 份额主档(无真站请求)")
+    p10 = sub.add_parser("manager-info-refresh",
+                         help="从 eid_event_manager 派生 eid_fund_manager_info 经理人员行(无真站请求)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -92,6 +94,9 @@ def main():
     elif args.cmd == "shareclass-refresh":
         from funddm.collectors.shareclass import shareclass_refresh
         stats = shareclass_refresh(engine, s.data_root)
+    elif args.cmd == "manager-info-refresh":
+        from funddm.collectors.manager_info import manager_info_refresh
+        stats = manager_info_refresh(engine)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码
