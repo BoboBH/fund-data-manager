@@ -254,6 +254,7 @@ class ManagerChangePipeline(DocumentPipeline):
 
 def manager_change_pipeline(engine, client, store, settings, days: int = 7,
                             start_date: str | None = None,
+                            end_date: str | None = None,
                             limit: int | None = None) -> dict:
     """经理变更pipeline(兼容薄封装): 扫描近 N 天(或显式 start_date)FC100050
     经理变更公告(台账防重复, FAILED 下轮重试)→逐份确保 PDF 已下载/复用→解析→
@@ -261,4 +262,5 @@ def manager_change_pipeline(engine, client, store, settings, days: int = 7,
     台账 DONE。limit 截断待处理清单(最新优先, 分夜跑); 大范围回溯按月切片。"""
     start = start_date or (dt.date.today() - dt.timedelta(days=days)).isoformat()
     pipe = ManagerChangePipeline(engine, client, store, settings)
-    return pipe.run(start, dt.date.today().isoformat(), limit=limit, order_desc=True)
+    end = end_date or dt.date.today().isoformat()
+    return pipe.run(start, end, limit=limit, order_desc=True)

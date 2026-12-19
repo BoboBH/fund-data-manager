@@ -101,6 +101,7 @@ def main():
     p17.add_argument("--limit", type=int, default=None,
                      help="本次最多处理份数(最新优先, 分夜跑; 不下推SQL, DONE行不占名额)")
     p17.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
+    p17.add_argument("--end", default=None, help="显式窗口终点 YYYY-MM-DD(月度切片用; 缺省 today)")
     p18 = sub.add_parser("subs-pipeline",
                          help="申赎状态公告pipeline(真站): 扫描eid_bulletin近N天FC190090/FC190100/FC190110公告"
                               "(eid_process_log台账防重复, FAILED下轮重试)→逐份确保PDF已下载/复用→"
@@ -191,7 +192,7 @@ def main():
     elif args.cmd == "manager-change-pipeline":
         from funddm.pipelines.manager_change import manager_change_pipeline
         stats = manager_change_pipeline(engine, client, store, s, days=args.days,
-                                        start_date=args.start, limit=args.limit)
+                                        start_date=args.start, end_date=args.end, limit=args.limit)
     elif args.cmd == "subs-pipeline":
         from funddm.pipelines.subs import subs_pipeline
         stats = subs_pipeline(engine, client, store, s, days=args.days,

@@ -18,11 +18,13 @@ real_2.pdf = 南方创业板ETF联接增聘(UDID 1616049, 2页, IN=仇泽民/共
 —— eid_event_manager 历史实况 FC100050 87 事件中 85 LOW 待人工确认 + 2 MEDIUM;
 调优后(表格标签路)真实归档 FC100050 帕本 2/2 HIGH(test_corpus_sweep 锁定)。
 
-隔离纪律: 哨兵公告 UPLOAD_DATE 一律置未来(今日+365d)恒排最前, limit 恰取哨兵
-行数 → 真站行(若有)不进处理结果集; announcements 断言用 >=(真站行数不受控,
-哨兵落点逐项精确断言)。哨兵与清理纪律: FUND_CODE='ZZMC01'(FUND_ID='ZZFIDMC'),
-UPLOAD_INFO_DETAIL_ID 999601~999604 / UPLOAD_INFO_ID 999701~999704, 前后条件
-DELETE + 收尾 0 残留断言; RAW 落盘 tmp_path, FakeClient 不发真站请求。
+隔离纪律: 哨兵公告 UPLOAD_DATE 一律置未来(今日+365d), pipeline 调用一律用显式
+窗口 SD_WIN~ED_WIN(today+364~+370)只覆盖哨兵邻域 —— 真站 FC100050 行(7 天
+窗口内有真行, 实测 56 行)不进任何测试结果集, 不依赖 limit 截断的排序巧合;
+窗口内真站行数不受控, announcements 断言用 >=, 哨兵落点逐项精确断言。哨兵与
+清理纪律: FUND_CODE='ZZMC01'(FUND_ID='ZZFIDMC'), UPLOAD_INFO_DETAIL_ID
+999601~999604 / UPLOAD_INFO_ID 999701~999704, 前后条件 DELETE + 收尾 0 残留
+断言; RAW 落盘 tmp_path, FakeClient 不发真站请求。
 """
 import datetime as dt
 import pathlib
@@ -51,6 +53,10 @@ PTYPE = "manager_change_parse"
 BATCH_DOM = "manager_change"
 BASE = "https://eid.csrc.gov.cn"
 UDATE = dt.date.today() + dt.timedelta(days=365)  # 未来日期: 哨兵恒排扫描最前
+# 哨兵专用窗口(与 UDATE 同一 import 时刻, 无跨午夜漂移): 只覆盖哨兵邻域,
+# 真站台账外的 FC100050 真实行(7 天窗口实测 56 行)不进任何测试结果集
+SD_WIN = (dt.date.today() + dt.timedelta(days=364)).isoformat()
+ED_WIN = (dt.date.today() + dt.timedelta(days=370)).isoformat()
 START = "2000-01-01"
 
 TITLE1 = "中欧远见两年定期开放混合型证券投资基金基金经理变更公告"
@@ -292,7 +298,8 @@ def test_flow_ledger_rerun_and_snapshot(clean_db, tmp_path):
     _seed_fund_info(engine)                         # 快照 UPDATE 的目标行(快照派生要求存在)
     fc = FakeClient()
 
-    stats = manager_change_pipeline(engine, fc, store, S, days=7, limit=2)
+    stats = manager_change_pipeline(engine, fc, store, S,
+                                    start_date=SD_WIN, end_date=ED_WIN, limit=2)
 
     assert stats["status"] == "DONE" and stats["failed"] == []
     assert stats["announcements"] >= 2              # 哨兵 + 可能的真站行(不受控)
@@ -321,7 +328,8 @@ def test_flow_ledger_rerun_and_snapshot(clean_db, tmp_path):
     assert "pdf:有" in led["999601"]["DETAIL"] and "pdf:无" in led["999602"]["DETAIL"]
 
     # 重跑: 台账防重复, 全 skipped, 解析行数不翻倍(先删后插幂等)
-    stats2 = manager_change_pipeline(engine, FakeClient(), store, S, days=7, limit=2)
+    stats2 = manager_change_pipeline(engine, FakeClient(), store, S,
+                                     start_date=SD_WIN, end_date=ED_WIN, limit=2)
     assert stats2["announcements"] >= 2 and stats2["skipped_done"] == 2
     assert stats2["processed"] == 0 and stats2["rows"] == 0 and stats2["failed"] == []
 
@@ -337,7 +345,8 @@ def test_snapshot_union_without_co_evidence(clean_db, tmp_path):
     _seed(engine, [_brow(999603, 999703, TITLE1, pdf_path=stored.rel_path)])
     _seed_fund_info(engine, manager_name="赵六")
 
-    stats = manager_change_pipeline(engine, FakeClient(), store, S, days=7, limit=1)
+    stats = manager_change_pipeline(engine, FakeClient(), store, S,
+                                    start_date=SD_WIN, end_date=ED_WIN, limit=1)
 
     assert stats["status"] == "DONE" and stats["snapshot"] == 1
     with engine.begin() as c:
@@ -362,7 +371,8 @@ def test_newer_high_in_suppresses_older_snapshot(clean_db, tmp_path):
                    _brow(999602, 999702, TITLE1, udate=d_new, pdf_path=t_new)])
     _seed_fund_info(engine)                         # 快照 UPDATE 的目标行
 
-    stats = manager_change_pipeline(engine, FakeClient(), store, S, days=7, limit=2)
+    stats = manager_change_pipeline(engine, FakeClient(), store, S,
+                                    start_date=SD_WIN, end_date=ED_WIN, limit=2)
 
     assert stats["status"] == "DONE" and stats["rows"] == 2 and stats["high"] == 2
     assert stats["snapshot"] == 1                   # 旧 HIGH IN 行被守卫拦下
@@ -387,7 +397,8 @@ def test_pdf_download_backfill_and_failed_isolation(clean_db, tmp_path, monkeypa
                                                 "自2026年12月20日起。")},
                     raise_uids={999704})
 
-    stats = manager_change_pipeline(engine, fc, store, S, days=7, limit=2)
+    stats = manager_change_pipeline(engine, fc, store, S,
+                                    start_date=SD_WIN, end_date=ED_WIN, limit=2)
 
     assert stats["status"] == "DONE"                # 单份失败不中止整批
     assert stats["rows"] == 1 and stats["high"] == 1 and stats["snapshot"] == 1
@@ -430,7 +441,8 @@ def test_xbrl_route_real_fixture(clean_db, tmp_path, monkeypatch):
     fc = FakeClient(payloads={999701: _make_pdf("公告\n聘任仇泽民担任本基金基金经理。")},
                     xbrl_payloads={999901: XBRL_HTML})
 
-    stats = manager_change_pipeline(engine, fc, store, S, days=7, limit=1)
+    stats = manager_change_pipeline(engine, fc, store, S,
+                                    start_date=SD_WIN, end_date=ED_WIN, limit=1)
 
     assert stats["status"] == "DONE" and stats["failed"] == []
     assert stats["processed"] == 1 and stats["rows"] == 1 and stats["high"] == 1
@@ -463,7 +475,8 @@ def test_xbrl_route_real_fixture(clean_db, tmp_path, monkeypatch):
 
     # 重跑: XBRL_PATH/PDF_PATH 在盘复用 → 零下载, 台账防重复
     fc2 = FakeClient()
-    stats2 = manager_change_pipeline(engine, fc2, store, S, days=7, limit=1)
+    stats2 = manager_change_pipeline(engine, fc2, store, S,
+                                     start_date=SD_WIN, end_date=ED_WIN, limit=1)
     assert stats2["processed"] == 0 and stats2["skipped_done"] == 1
     assert fc2.pdf_calls == [] and fc2.xbrl_calls == []
 
@@ -479,7 +492,8 @@ def test_xbrl_fetch_fails_falls_back_to_pdf(clean_db, tmp_path):
     _seed_fund_info(engine)
     fc = FakeClient(raise_xbrl={999902})
 
-    stats = manager_change_pipeline(engine, fc, store, S, days=7, limit=1)
+    stats = manager_change_pipeline(engine, fc, store, S,
+                                    start_date=SD_WIN, end_date=ED_WIN, limit=1)
 
     assert stats["status"] == "DONE" and stats["processed"] == 1
     assert fc.xbrl_calls == [999902] and fc.pdf_calls == []
@@ -505,7 +519,8 @@ def test_pdf_fallback_source_kind_and_other_column(clean_db, tmp_path):
     _seed_fund_info(engine)
     fc = FakeClient()
 
-    stats = manager_change_pipeline(engine, fc, store, S, days=7, limit=1)
+    stats = manager_change_pipeline(engine, fc, store, S,
+                                    start_date=SD_WIN, end_date=ED_WIN, limit=1)
 
     assert stats["status"] == "DONE" and stats["snapshot"] == 1
     assert fc.xbrl_calls == [] and fc.pdf_calls == []
