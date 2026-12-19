@@ -18,6 +18,11 @@ FREQ 概况; MGMT/CUSTODY/SALES_FEE_RATE/ALL_IN_FEE 费率四项(无对应行=No
 BENCHMARK/INVESTMENT_OBJECTIVE/INVESTMENT_SCOPE/INVESTMENT_STRATEGY/RISK_
 PROFILE 五段原文(去空白, ≤2000 字符); 另附 ORGAN_NAME/CUSTODIAN_NAME(管理
 人/托管人全称)与 GAIYAO_DATE(编制日期, 字段新鲜度)。缺标签一律 None, 不抛异常。
+
+第二轮真站语料(20 份 PDF)调优: 经理名双序锚定(布局A"基金经理<名>开始担任…"
+/ 布局B"开始担任…日期<值>基金经理<名>", 两列布局顺序随排版而变)、经理块日期
+双形态(ISO/中文年月日, 缺任职日期"-"→None)、费率行三形态(年费率/固定费率/
+裸百分比)、下属基金交易代码标签、业绩比较基准正文引述不误切。
 """
 from __future__ import annotations
 import re
@@ -29,22 +34,38 @@ _PAGE_MARK = re.compile(r"^\s*\d+\s*/\s*\d+\s*$")
 _KV_PATTERNS = {
     "MAIN_NAME":          r"基金简称(.+?)基金代码",
     "MAIN_CODE":          r"基金代码(\d{6})",
-    "CLASS_NAME":         r"下属基金简称(.+?)下属基金代码",
-    "CLASS_CODE":         r"下属基金代码(\d{6})",
+    # 下属块两种真实标签: "下属基金代码" 与 ETF/REITs/联接概要的 "下属基金交易代码"
+    "CLASS_NAME":         r"下属基金简称(.+?)下属基金(?:交易)?代码",
+    "CLASS_CODE":         r"下属基金(?:交易)?代码(\d{6})",
     "ORGAN_NAME":         r"基金管理人(.+?)基金托管人",
     "CUSTODIAN_NAME":     r"基金托管人(.+?)基金合同生效日",
     "INCEPT_DATE":        r"基金合同生效日(\d{4}-\d{2}-\d{2})",
     "FUND_TYPE":          r"基金类型(.+?)交易币种",
     "CURRENCY":           r"交易币种(.+?)运作方式",
     "OPERATION_MODE":     r"运作方式(.+?)开放频率",
-    "OPEN_FREQ":          r"开放频率(.+?)基金经理",
+    # 终止符带负向断言: "基金经理"若属"开始担任本基金基金经理的日期"内嵌子串
+    # 则越过(布局B), 取到真经理标签前的完整开放频率文本
+    "OPEN_FREQ":          r"开放频率(.+?)(?:开始担任|基金经理(?!的日期))",
     "SECURITY_START_DATE": r"证券从业日期(\d{4}-\d{2}-\d{2})",
 }
-_MANAGER_DATE = r"开始担任本基金基金经理的日期(\d{4}-\d{2}-\d{2})"
-_MANAGER_FALLBACKS = (  # 开始担任行缺失时经理名退而取到下一标签
-    r"基金经理(.{1,40}?)开始担任本基金基金经理的日期",
-    r"基金经理(.{1,40}?)证券从业日期",
+# 经理块日期双形态: ISO(2016-10-20) 与 中文(2016年10月20日); 缺日期("-")→None
+_DATE_ISO = r"(\d{4}-\d{2}-\d{2})"
+_DATE_CN = r"(\d{4})年(\d{1,2})月(\d{1,2})日"
+_MANAGER_DATE = re.compile(
+    rf"开始担任本基金基金经理的日期(?:{_DATE_ISO}|{_DATE_CN})?")
+_SECURITY_DATE = re.compile(rf"证券从业日期(?:{_DATE_ISO}|{_DATE_CN})?")
+# 经理名双序锚定(真站两列布局顺序不一):
+#   布局A 名在前: …开放频率基金经理<名>开始担任…/证券从业… (000032/110022/166025/028272)
+#   布局B 名在后: …开始担任本基金基金经理的日期<值>基金经理<名>证券从业… (002656/005215/288101/512690)
+# 布局A 先试: "开始担任…日期"内嵌的"基金经理"子串后跟"的日期"+数字, 字符类
+# [一-龥·] 跨不过数字 → 该假锚点必然失配, 引擎自然前进到真标签。
+_MANAGER_NAME_PATS = (
+    r"基金经理([一-龥·]{2,8}?)(?:开始担任|证券从业)",
+    r"开始担任本基金基金经理的日期[\d年月日\-]{0,30}?基金经理"
+    r"([一-龥·]{2,8}?)(?:证券从业|开始担任)",
 )
+# 捕获段含这些碎片 = 锚到了标签文本而非人名 → 拒收(宁缺勿脏)
+_MANAGER_BAD_FRAGS = ("的日期", "基金经理", "证券从业", "担任", "本基金")
 
 # 段落块: 节标题在 (一)投资目标与投资策略 内恒按此序出现 → 顺序位置切片
 _SECTIONS = ("投资目标", "投资范围", "主要投资策略", "业绩比较基准", "风险收益特征")
@@ -59,10 +80,17 @@ _SECTION_TERMINATORS = (
     "三、投资本基金涉及的费用", "风险揭示与重要提示", "（二）",
 )
 _SLICE_CAP = 2000
+# 业绩比较基准真标签恒承句读之后(前节策略段落收尾); 正文引述("与/的/及…业绩
+# 比较基准")恒居句中, 前邻汉字 —— 句读前缀区分真标签与正文引述(028272/002656 观测)
+_HEADING_PUNCT = "。；：！？"
 
-_MGMT_FEE = re.compile(r"管理费年费率([\d.]+)%")
-_CUSTODY_FEE = re.compile(r"托管费年费率([\d.]+)%")
-_SALES_FEE = re.compile(r"销售服务费年费率([\d.]+)%")
+# 费率行三形态(真站观测): "管理费年费率0.21%"(F1) / "管理费固定费率0.15%"(F3,
+# 货基) / "管理费0.15%"(F2 裸百分比); 销售服务费值为 "-"(该份额不收)或他份额
+# 限定名(如 "销售服务费中欧远见…混合C0.60%")时字符类跨不过 → None, 不误捕。
+_FEE_FORM = r"(?:年费率|固定费率)?([\d.]+)%"
+_MGMT_FEE = re.compile(rf"管理费{_FEE_FORM}")
+_CUSTODY_FEE = re.compile(rf"托管费{_FEE_FORM}")
+_SALES_FEE = re.compile(rf"销售服务费{_FEE_FORM}")
 _ALL_IN_FEE = re.compile(r"基金运作综合费率[（(]年化[）)]([\d.]+)%")
 _COMPILE_DATE = re.compile(r"编制日期[：:]?(\d{4})年(\d{1,2})月(\d{1,2})日")
 _COMPILE_DATE_ISO = re.compile(r"编制日期[：:]?(\d{4}-\d{2}-\d{2})")
@@ -88,36 +116,66 @@ def _class_seq(main_name: str | None, class_name: str | None) -> str | None:
     return m.group(1) if m else None
 
 
+def _date_groups(m: re.Match) -> str | None:
+    """经理块日期双形态归一: ISO 直取; 中文(年月日)补零转 ISO; 缺日期("-")→None。"""
+    if m.group(1):
+        return m.group(1)
+    if m.group(2):
+        return f"{m.group(2)}-{int(m.group(3)):02d}-{int(m.group(4)):02d}"
+    return None
+
+
+def _manager_name(compact_text: str) -> str | None:
+    """经理名: 双序锚定依序试捕; 首个干净捕获即返回(多经理时首个=现任)。
+    捕获含标签碎片(的日期/基金经理/…)或仅剩拟任前缀 → 视为脏, 弃用该锚点。"""
+    for pat in _MANAGER_NAME_PATS:
+        m = re.search(pat, compact_text)
+        if not m:
+            continue
+        name = m.group(1)
+        if any(frag in name for frag in _MANAGER_BAD_FRAGS):
+            continue
+        return name.removeprefix("拟任") or None
+    return None
+
+
 def _kv(compact_text: str) -> dict:
     """标准键值标签 → 值(缺标签 None)。"""
     out: dict[str, str | None] = {}
     for key, pat in _KV_PATTERNS.items():
         m = re.search(pat, compact_text)
         out[key] = m.group(1) if m else None
-    m = re.search(_MANAGER_DATE, compact_text)
-    out["MANAGER_START_DATE"] = m.group(1) if m else None
-    out["MANAGER_NAME"] = None
-    for pat in _MANAGER_FALLBACKS:  # 经理名: 首个命中"基金经理"标签到后继标签
-        m = re.search(pat, compact_text)
-        if m:
-            out["MANAGER_NAME"] = m.group(1)
-            break
+    m = _MANAGER_DATE.search(compact_text)
+    out["MANAGER_START_DATE"] = _date_groups(m) if m else None
+    m = _SECURITY_DATE.search(compact_text)
+    out["SECURITY_START_DATE"] = _date_groups(m) if m else None
+    out["MANAGER_NAME"] = _manager_name(compact_text)
     return out
 
 
 def _find_heading(text: str, heading: str, start: int) -> int:
     """节标题定位: 跳过父级大标题"(一)投资目标与投资策略"中的"投资目标"前缀
-    (其后紧跟"与投资策略"即为父标题, 非独立节标签)。未命中返回 -1。"""
+    (其后紧跟"与投资策略"即为父标题, 非独立节标签)。未命中返回 -1。
+
+    业绩比较基准特例: 正文引述居句中(前邻汉字), 真标签承句读之后 —— 句读前缀
+    命中优先; 全部命中均无句读前缀时退回首命中(与旧口径一致, 不回退变差)。"""
     i = start
+    first = -1
     while i >= 0:
         i = text.find(heading, i)
         if i < 0:
-            return -1
+            break
         if heading == "投资目标" and text.startswith("与投资策略", i + len(heading)):
             i += len(heading)
             continue
-        return i
-    return -1
+        if heading != "业绩比较基准":
+            return i
+        if first < 0:
+            first = i
+        if i == 0 or text[i - 1] in _HEADING_PUNCT:
+            return i
+        i += len(heading)
+    return first
 
 
 def _sections(compact_text: str) -> dict:
