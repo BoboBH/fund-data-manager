@@ -78,29 +78,41 @@ def _fixture_text(name: str) -> str:
 
 
 class FakeClient:
-    """EidClient.get 契约模拟(instance_show_pdf_id 单参数下载)。"""
+    """EidClient.get 契约模拟(instance_show_pdf_id 单参数下载 +
+    instance_html_view XBRL 视图, 按 path 分流)。"""
 
-    def __init__(self, payloads=None, raise_uids=()):
+    def __init__(self, payloads=None, raise_uids=(), xbrl_payloads=None,
+                 raise_xbrl=()):
         self.payloads = payloads or {}
         self.raise_uids = set(raise_uids)
+        self.xbrl_payloads = xbrl_payloads or {}     # XBRL 实例 HTML, 按 iid 取
+        self.raise_xbrl = set(raise_xbrl)
         self.pdf_calls: list[int] = []
+        self.xbrl_calls: list[int] = []
 
     def get(self, path, params=None):
         uid = int(params["instanceid"])
+        if "instance_html_view" in path:             # XBRL 实例视图路由
+            self.xbrl_calls.append(uid)
+            if uid in self.raise_xbrl:
+                raise RuntimeError(f"boom xbrl {uid}")
+            return FetchResult(self.xbrl_payloads[uid], 200,
+                               "text/html; charset=utf-8", BASE + path)
         self.pdf_calls.append(uid)
         if uid in self.raise_uids:
             raise RuntimeError(f"boom download {uid}")
         return FetchResult(self.payloads[uid], 200, "application/pdf", BASE + path)
 
 
-def _brow(udid, uid, rname, udate=UDATE, pdf_path=None):
+def _brow(udid, uid, rname, udate=UDATE, pdf_path=None, iid=None,
+          xbrl_path=None):
     return {"UPLOAD_INFO_DETAIL_ID": udid, "UPLOAD_INFO_ID": uid,
-            "XBRL_INSTANCE_ID": None, "FUND_ID": FID, "FUND_CODE": FC,
+            "XBRL_INSTANCE_ID": iid, "FUND_ID": FID, "FUND_CODE": FC,
             "FUND_SHORT_NAME": "ZZMC测试基金", "ORGAN_NAME": "ZZMC测试机构",
             "REPORT_CODE": RCODE, "REPORT_NAME": rname,
             "REPORT_DESC": None, "REPORT_YEAR": None, "UPLOAD_DATE": udate,
             "REPORT_SEND_DATE": udate, "TABLE_NAME": "PDF",
-            "CORRECTIONS_NUM": 0, "PDF_PATH": pdf_path, "XBRL_PATH": None,
+            "CORRECTIONS_NUM": 0, "PDF_PATH": pdf_path, "XBRL_PATH": xbrl_path,
             "FETCH_ID": 1}
 
 
@@ -116,8 +128,9 @@ def _wipe(engine):
         c.execute(t_process_log.delete().where(
             t_process_log.c.PROCESS_TYPE == PTYPE,
             t_process_log.c.TARGET_ID.in_(TARGETS)))
-        c.execute(t_raw_fetch.delete().where(
-            t_raw_fetch.c.RAW_PATH.like("document_pdf/9996%")))
+        c.execute(t_raw_fetch.delete().where(sa.or_(
+            t_raw_fetch.c.RAW_PATH.like("document_pdf/9996%"),
+            t_raw_fetch.c.RAW_PATH.like("xbrl_instance/9999%"))))
         c.execute(t_crawl_batch.delete().where(
             t_crawl_batch.c.DOMAIN == BATCH_DOM))
 
@@ -135,6 +148,8 @@ def _residual(engine) -> int:
                 "AND TARGET_ID IN ('999601','999602','999603','999604')",
                 "SELECT COUNT(*) FROM eid_raw_fetch_catalog "
                 "WHERE RAW_PATH LIKE 'document_pdf/9996%'",
+                "SELECT COUNT(*) FROM eid_raw_fetch_catalog "
+                "WHERE RAW_PATH LIKE 'xbrl_instance/9999%'",
                 f"SELECT COUNT(*) FROM eid_crawl_batch WHERE DOMAIN='{BATCH_DOM}'",
             ))
 
@@ -396,3 +411,107 @@ def test_pdf_download_backfill_and_failed_isolation(clean_db, tmp_path, monkeypa
     assert led["999603"]["STATUS"] == "DONE" and led["999604"]["STATUS"] == "FAILED"
     assert "boom download" in led["999604"]["DETAIL"]
     assert cat["DOMAIN"] == "document_pdf"
+
+
+# ============================ XBRL 双源路由(dev MySQL) ============================
+
+XBRL_HTML = (FIX / "manager_change_xbrl_002656.html").read_bytes()
+
+
+def test_xbrl_route_real_fixture(clean_db, tmp_path, monkeypatch):
+    """双源优先 XBRL: 公告行带 XBRL_INSTANCE_ID → 下载 instance_html_view →
+    归档 xbrl_instance 域+登记+回填 XBRL_PATH → 结构化解析 SOURCE_KIND='XBRL'
+    (三列模型 IN=仇泽民/OTHER=孙伟, 真站 fixture pin 值); 重跑在盘复用零请求。"""
+    monkeypatch.setattr(dpdf, "_MIN_BYTES", 100)    # 合成 PDF 过默认 10KB 体积校验
+    engine = clean_db
+    store = RawStore(str(tmp_path))
+    _seed(engine, [_brow(999601, 999701, TITLE2, iid=999901)])
+    _seed_fund_info(engine)
+    fc = FakeClient(payloads={999701: _make_pdf("公告\n聘任仇泽民担任本基金基金经理。")},
+                    xbrl_payloads={999901: XBRL_HTML})
+
+    stats = manager_change_pipeline(engine, fc, store, S, days=7, limit=1)
+
+    assert stats["status"] == "DONE" and stats["failed"] == []
+    assert stats["processed"] == 1 and stats["rows"] == 1 and stats["high"] == 1
+    assert stats["snapshot"] == 1
+    assert fc.pdf_calls == [999701] and fc.xbrl_calls == [999901]
+
+    with engine.begin() as c:
+        ann = c.execute(t_manager_change.select().where(
+            t_manager_change.c.ANNOUNCE_DETAIL_ID == 999601)).mappings().one()
+        xp = c.execute(sa.text("SELECT XBRL_PATH, PDF_PATH FROM eid_bulletin "
+                               "WHERE UPLOAD_INFO_DETAIL_ID=999601")).mappings().one()
+        snap = c.execute(sa.text("SELECT MANAGER_NAME FROM eid_fund_info "
+                                 "WHERE FUND_CODE=:f"), {"f": FC}).scalar()
+        led = c.execute(t_process_log.select().where(
+            t_process_log.c.PROCESS_TYPE == PTYPE,
+            t_process_log.c.TARGET_ID == "999601")).mappings().one()
+        cat = c.execute(sa.text("SELECT DOMAIN, RAW_PATH FROM eid_raw_fetch_catalog "
+                                "WHERE RAW_PATH='xbrl_instance/999901.html'")).mappings().one()
+    assert ann["SOURCE_KIND"] == "XBRL"
+    assert (ann["IN_MANAGERS"], ann["OUT_MANAGERS"], ann["OTHER_MANAGERS"]) == (
+        "仇泽民", None, "孙伟")
+    assert ann["CHANGE_DATE"] == dt.date(2026, 10, 30)
+    assert ann["CONFIDENCE"] == "HIGH" and "type=增聘" in ann["PARSE_NOTE"]
+    assert "instance_html_view" in ann["XBRL_URL"] and "instanceid=999901" in ann["XBRL_URL"]
+    assert xp["XBRL_PATH"] == "xbrl_instance/999901.html" and xp["PDF_PATH"]
+    assert snap == "孙伟、仇泽民"                    # 留任共同经理+新任(权威名单)
+    assert led["DETAIL"].startswith("high in=仇泽民") and "src=XBRL" in led["DETAIL"]
+    assert cat["DOMAIN"] == "xbrl_instance"
+    assert (tmp_path / "xbrl_instance" / "999901.html").is_file()
+
+    # 重跑: XBRL_PATH/PDF_PATH 在盘复用 → 零下载, 台账防重复
+    fc2 = FakeClient()
+    stats2 = manager_change_pipeline(engine, fc2, store, S, days=7, limit=1)
+    assert stats2["processed"] == 0 and stats2["skipped_done"] == 1
+    assert fc2.pdf_calls == [] and fc2.xbrl_calls == []
+
+
+def test_xbrl_fetch_fails_falls_back_to_pdf(clean_db, tmp_path):
+    """XBRL 下载炸(重试后仍失败)→ 不归档不回填, 回退 PDF 解析 SOURCE_KIND='PDF',
+    公告行 XBRL_PATH 保持 NULL, 单份不 FAILED。"""
+    engine = clean_db
+    store = RawStore(str(tmp_path))
+    stored = store.save("document_pdf", "999602.pdf", _make_pdf(
+        "ZZMC01基金公告\n聘任钱七担任本基金基金经理，自2026年6月1日起。"), meta={"src": "t"})
+    _seed(engine, [_brow(999602, 999702, TITLE1, pdf_path=stored.rel_path, iid=999902)])
+    _seed_fund_info(engine)
+    fc = FakeClient(raise_xbrl={999902})
+
+    stats = manager_change_pipeline(engine, fc, store, S, days=7, limit=1)
+
+    assert stats["status"] == "DONE" and stats["processed"] == 1
+    assert fc.xbrl_calls == [999902] and fc.pdf_calls == []
+    with engine.begin() as c:
+        ann = c.execute(t_manager_change.select().where(
+            t_manager_change.c.ANNOUNCE_DETAIL_ID == 999602)).mappings().one()
+        xp = c.execute(sa.text("SELECT XBRL_PATH FROM eid_bulletin "
+                               "WHERE UPLOAD_INFO_DETAIL_ID=999602")).scalar()
+    assert ann["SOURCE_KIND"] == "PDF" and ann["XBRL_URL"] is None
+    assert (ann["IN_MANAGERS"], ann["CONFIDENCE"]) == ("钱七", "HIGH")
+    assert xp is None
+
+
+def test_pdf_fallback_source_kind_and_other_column(clean_db, tmp_path):
+    """无 XBRL 证据(iid/XBRL_PATH 全空)→ 不发 XBRL 请求, 纯 PDF 路:
+    SOURCE_KIND='PDF', OTHER_MANAGERS=留任共同经理(PDF CO_MANAGERS 同义映射)。"""
+    engine = clean_db
+    store = RawStore(str(tmp_path))
+    stored = store.save("document_pdf", "999603.pdf",
+                        (FIX / "manager_change_real_1.pdf").read_bytes(),
+                        meta={"src": "t"})
+    _seed(engine, [_brow(999603, 999703, TITLE1, pdf_path=stored.rel_path)])
+    _seed_fund_info(engine)
+    fc = FakeClient()
+
+    stats = manager_change_pipeline(engine, fc, store, S, days=7, limit=1)
+
+    assert stats["status"] == "DONE" and stats["snapshot"] == 1
+    assert fc.xbrl_calls == [] and fc.pdf_calls == []
+    with engine.begin() as c:
+        ann = c.execute(t_manager_change.select().where(
+            t_manager_change.c.ANNOUNCE_DETAIL_ID == 999603)).mappings().one()
+    assert ann["SOURCE_KIND"] == "PDF" and ann["XBRL_URL"] is None
+    assert ann["OTHER_MANAGERS"] == "成雨轩"         # 共同管理 → 三列模型第三列
+    assert (ann["IN_MANAGERS"], ann["OUT_MANAGERS"]) == ("柳世庆", None)

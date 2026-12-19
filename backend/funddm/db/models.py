@@ -283,6 +283,12 @@ t_manager_change = Table("eid_fund_manager_change_ann", metadata,
     Column("CONFIDENCE", String(8), nullable=False),
     Column("PARSE_NOTE", String(500)),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+    # XBRL 双源扩列(0011 ALTER 追加, 物理列序在 TIMESTAMP 审计列之后):
+    # OTHER=三列模型第三列(共同管理/留任共同经理); SOURCE_KIND=XBRL/PDF 解析来源
+    # (存量行默认 PDF); XBRL_URL=实例视图 URL(PDF 源行 NULL)。
+    Column("OTHER_MANAGERS", String(500)),
+    Column("SOURCE_KIND", String(16), nullable=False),
+    Column("XBRL_URL", String(500)),
 )
 
 # ---------- 申赎状态公告落地表(SubsPipeline 落地;开放/暂停/恢复事件时序,

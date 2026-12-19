@@ -94,7 +94,7 @@ def main():
     p17 = sub.add_parser("manager-change-pipeline",
                          help="经理变更公告pipeline(真站): 扫描eid_bulletin近N天FC100050公告"
                               "(eid_process_log台账防重复, FAILED下轮重试)→逐份确保PDF已下载/复用→"
-                              "解析(表格新任/离任姓名标签+散文聘任/解聘双路)→UK先删后插"
+                              "解析(双源: XBRL结构化HTML三列模型优先, PDF文本表格/散文双路回退)→UK先删后插"
                               "eid_fund_manager_change_ann→HIGH新任行派生fund_info现任经理快照→"
                               "台账DONE; 大范围回溯建议按月切片(--start逐月推进)控制单窗口体量")
     p17.add_argument("--days", type=int, default=7, help="回看天数(缺省7, 起点缺省 today-days)")
