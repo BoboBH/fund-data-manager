@@ -199,6 +199,31 @@ def test_code_not_in_shareclass_ignored(clean_db):
     assert row["ENRICH_DATE"] is None
 
 
+def test_subs_only_keeps_foreign_fees(clean_db):
+    """申赎重放不洗掉无费率事件代码的既有费率: 费率列与 gaiyao-refresh(概要解析)
+    共有, 只有费率事件源的代码才写费率列 —— 申赎命中但无事件的代码, 既有
+    MGMT/SALES_FEE_RATE(如概要解析值)保持原样, 仅申赎列与 ENRICH_DATE 刷新。"""
+    engine = clean_db
+    with engine.begin() as c:
+        insert_rows(c, t_shareclass, [
+            {"CODE": C1, "EID_FUND_ID": "990101", "CLASS_CODE": "-", "NAME": "测试A",
+             "MGMT_FEE_RATE": 0.35, "CUSTODY_FEE_RATE": 0.10, "SALES_FEE_RATE": 0.20},
+        ], ["NAME", "MGMT_FEE_RATE", "CUSTODY_FEE_RATE", "SALES_FEE_RATE"])
+        insert_rows(c, t_bulletin, [
+            _bull(999111, C1, "FC190100", "测试份额ZSC001暂停大额申购业务的公告", "2026-03-05"),
+        ], ["PDF_PATH", "XBRL_PATH"])
+
+    r = shareclass_enrich(engine, client=None, data_root=".")
+    assert r["status"] == "DONE" and r["subs_updated"] >= 1 and r["fee_updated"] == 0
+
+    with engine.begin() as c:
+        row = c.execute(t_shareclass.select().where(t_shareclass.c.CODE == C1)).mappings().one()
+    assert row["SUBS_STATUS"] == "STOP_LARGE" and row["ENRICH_DATE"] == TODAY
+    assert float(row["MGMT_FEE_RATE"]) == 0.35          # 概要解析费率不被清空
+    assert float(row["CUSTODY_FEE_RATE"]) == 0.10
+    assert float(row["SALES_FEE_RATE"]) == 0.20
+
+
 def test_state_rules_units():
     """纯规则单元: 万元/元两模式、逗号分组、标题语义门禁(调整/开放赎回不动状态)。"""
     # 限额提取(compact 文本)

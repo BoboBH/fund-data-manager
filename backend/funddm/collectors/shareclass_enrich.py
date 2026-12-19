@@ -11,9 +11,11 @@
    缺失或扫描件空文本时回落标题关键词口径(标题不动限额)。
 
 ② 费率: eid_event_fee(FC140010 费率变更事件解析)按 FUND_CODE×FEE_TYPE 取
-   ANNOUNCE_DETAIL_ID 最大(=最新)事件的 NEW_RATE,只采 CONFIDENCE HIGH/MEDIUM
-   (LOW 占位行不作为数据使用);映射 管理费→MGMT_FEE_RATE, 托管费→CUSTODY_FEE_RATE,
-   销售服务费→SALES_FEE_RATE(申购费/赎回费/认购费/其他不映射)。
+   ANNOUNCE_DETAIL_ID 最大(=最新)事件的 NEW_RATE, 只采 CONFIDENCE HIGH/MEDIUM
+   (LOW 占位行不作为数据使用); 映射 管理费→MGMT_FEE_RATE, 托管费→CUSTODY_FEE_RATE,
+   销售服务费→SALES_FEE_RATE(申购费/赎回费/认购费/其他不映射)。费率列与
+   gaiyao-refresh(概要解析)共有 —— 仅在有事件源的代码上写费率列, 无事件源
+   不清空(概要解析写入的费率得以保留)。
 
 状态语义门禁(FC190100 内部按标题+正文关键词细分, 避免误标; EID 会在该码下混入
 恢复/调整类公告, 真库实测 145 行含 10 行"恢复大额"与 18 行"调整大额"):
@@ -156,33 +158,44 @@ def shareclass_enrich(engine, client, data_root: str = "./data/raw") -> dict:
             if code in codes:
                 fees.setdefault(code, {})[_FEE_COL[ftype]] = float(rate)
 
-        # 应用: 仅份额表已有 CODE; 无来源侧的列写 NULL(全量重算自愈语义)。
+        # 应用: 仅份额表已有 CODE, 按来源域分两组 executemany —— 申赎列只在有申赎
+        # 公告源的代码上重放(本流程自有域, 全量重算可清陈旧状态); 费率列只在有
+        # 费率事件源的代码上写(费率列与 gaiyao-refresh 概要解析共有 —— 无事件源
+        # 的代码不写费率列, 避免全量重放把概要解析写入的费率洗成 NULL)。
         # executemany UPDATE: WHERE 参数须避开列名(bindparam('CODE') 保留名 1052/CompileError),
-        # SET 列由首行参数键自动生成(各 dict 键集一致), b_CODE 不进 SET。
-        touched = sorted({c for c in subs if c in codes} | set(fees))
-        params = []
-        for code in touched:
-            s, f = subs.get(code), fees.get(code)
-            params.append({
-                "b_CODE": code,
-                "SUBS_STATUS": s and s["SUBS_STATUS"] or None,
-                "SUBS_STATUS_DATE": s and s["SUBS_STATUS_DATE"] or None,
-                "MAX_PURCHASE": s and s["MAX_PURCHASE"],
-                "MGMT_FEE_RATE": f and f.get("MGMT_FEE_RATE"),
-                "CUSTODY_FEE_RATE": f and f.get("CUSTODY_FEE_RATE"),
-                "SALES_FEE_RATE": f and f.get("SALES_FEE_RATE"),
-                "ENRICH_DATE": today,
-            })
-        if params:
-            stmt = t_shareclass.update().where(t_shareclass.c.CODE == bindparam("b_CODE"))
-            with engine.begin() as conn:
-                conn.execute(stmt, params)
-        subs_updated = sum(1 for p in params if p["SUBS_STATUS"])
-        fee_updated = sum(1 for p in params if p["MGMT_FEE_RATE"] is not None
-                          or p["CUSTODY_FEE_RATE"] is not None
-                          or p["SALES_FEE_RATE"] is not None)
+        # SET 列由首行参数键自动生成(各组 dict 键集一致), b_CODE 不进 SET。
+        touched_subs = sorted(c for c in subs if c in codes)
+        touched_fees = sorted(c for c in fees if c in codes)
+        stmt = t_shareclass.update().where(t_shareclass.c.CODE == bindparam("b_CODE"))
+        with engine.begin() as conn:
+            if touched_subs:
+                conn.execute(stmt, [{
+                    "b_CODE": c,
+                    "SUBS_STATUS": subs[c]["SUBS_STATUS"],
+                    "SUBS_STATUS_DATE": subs[c]["SUBS_STATUS_DATE"],
+                    "MAX_PURCHASE": subs[c]["MAX_PURCHASE"],
+                    "ENRICH_DATE": today,
+                } for c in touched_subs])
+            if touched_fees:
+                # 只写有事件源的费率列(缺事件的类型不写, 保留概要解析等其他来源值);
+                # executemany SET 列集须一致 → 按非空费率列键签名分组
+                fee_groups: dict[tuple, list[dict]] = {}
+                for c in touched_fees:
+                    f = fees[c]
+                    row = {"b_CODE": c, "ENRICH_DATE": today}
+                    for k in ("MGMT_FEE_RATE", "CUSTODY_FEE_RATE", "SALES_FEE_RATE"):
+                        if f.get(k) is not None:
+                            row[k] = f[k]
+                    sig = tuple(sorted(k for k in row if k not in ("b_CODE", "ENRICH_DATE")))
+                    if sig:
+                        fee_groups.setdefault(sig, []).append(row)
+                for rows_ in fee_groups.values():
+                    conn.execute(stmt, rows_)
+        subs_updated = len(touched_subs)
+        fee_updated = len(touched_fees)
         log.info("shareclass_enrich: %d bulletins replayed, %d codes touched "
-                 "(subs=%d fee=%d)", len(rows), len(params), subs_updated, fee_updated)
+                 "(subs=%d fee=%d)", len(rows), len(touched_subs) + len(touched_fees),
+                 subs_updated, fee_updated)
         return {"status": "DONE", "subs_updated": subs_updated,
                 "fee_updated": fee_updated, "error": None}
     except Exception as e:  # noqa: BLE001 — handler 层约定: 异常折叠为 FAILED stats
