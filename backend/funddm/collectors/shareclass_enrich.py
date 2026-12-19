@@ -31,6 +31,8 @@ eid_fund_shareclass_info 已存在的行(母基金族级代码不误写)。每�
 
 限额正则(compact 文本, 万元模式优先 ×10000 折算, 元模式直取, 均支持逗号分组):
 "申购(金额)?(不得超过|不超过|不高于|上限为|限额为)(人民币)?N万元/元"。
+状态/限额规则实现位于 funddm/eid/subs_rules(纯函数), 与 SubsPipeline 事件
+落地共用同一套(行为保持, 单侧调优双侧生效)。
 
 内存规模: FC190 公告 ~530 行 + 费率事件 69 行(增长缓慢), 单进程单查全量可行。
 """
@@ -38,7 +40,6 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-import re
 from pathlib import Path
 
 import fitz
@@ -46,56 +47,18 @@ import sqlalchemy as sa
 from sqlalchemy import bindparam, select
 
 from funddm.db.models import t_shareclass
+# FC190 状态/限额规则已迁 funddm/eid/subs_rules(纯函数, 与 SubsPipeline 事件
+# 落地共用同一套; 本模块保留原名引用, 测试与内部调用不感知迁移)
+from funddm.eid.subs_rules import (SUBS_REPORT_CODES as _SUBS_CODES,
+                                   _compact, _extract_max_purchase, _subs_state)
 
 log = logging.getLogger("funddm.shareclass_enrich")
 
 # 窗口下限: 申赎状态按全窗口重放(截断旧窗口会漏掉"后到恢复公告"导致状态停在暂停)
 _SINCE = "2026-01-01"
-_SUBS_CODES = ("FC190090", "FC190100", "FC190110")
 _FEE_COL = {"管理费": "MGMT_FEE_RATE", "托管费": "CUSTODY_FEE_RATE",
             "销售服务费": "SALES_FEE_RATE"}
 _FEE_CONF = ("HIGH", "MEDIUM")
-
-# 限额模式(万元优先; "万元"尾缀不会被元模式误吃 —— 元模式要求数字后紧跟"元")
-_NUM = r"([\d,，]+(?:\.[\d,，]+)?)"
-_MAX_WAN = re.compile(r"申购(?:金额)?(?:不得超过|不超过|不高于|上限为|限额为)(?:人民币)?" + _NUM + r"万元")
-_MAX_YUAN = re.compile(r"申购(?:金额)?(?:不得超过|不超过|不高于|上限为|限额为)(?:人民币)?" + _NUM + r"元")
-
-
-def _compact(text: str | None) -> str:
-    """去全部空白(含全角空格/换行): 同 extractors 口径, PDF 表格换行不再切断模式。"""
-    return re.sub(r"\s+", "", text or "")
-
-
-def _extract_max_purchase(t: str) -> float | None:
-    """compact 正文 → 单日限额(元); 两模式均未命中返回 None。"""
-    m = _MAX_WAN.search(t)
-    if m:
-        return round(float(re.sub(r"[,，]", "", m.group(1))) * 10000.0, 2)
-    m = _MAX_YUAN.search(t)
-    if m:
-        return round(float(re.sub(r"[,，]", "", m.group(1))), 2)
-    return None
-
-
-def _subs_state(report_code: str, title: str, text: str | None):
-    """单公告 → (status, max_purchase) 或 None(语义不明, 不改状态)。
-
-    text 为 compact 正文(可为 None); 关键词判定在 标题+正文 上, 限额仅取正文。
-    """
-    hay = (title or "") + (text or "")
-    if report_code == "FC190110":  # 恢复公告(真库标题 44/44 含"恢复")
-        return ("OPEN", None)
-    if report_code == "FC190090":  # 开放申购; 纯开放赎回/转换公告不动申购状态
-        return ("OPEN", None) if ("开放" in hay and "申购" in hay) else None
-    if report_code == "FC190100":
-        if "恢复" in hay:  # 优先于暂停: 恢复类公告正文常引用此前暂停表述
-            return ("OPEN", None)
-        if "暂停大额" in hay:
-            return ("STOP_LARGE", _extract_max_purchase(text) if text else None)
-        if "暂停申购" in hay:  # 全停(无大额限定), 不涉限额
-            return ("STOP", None)
-    return None  # 调整大额/其他: 方向不明不冒标
 
 
 def _pdf_compact(data_root: str, udid, pdf_path: str | None) -> str | None:

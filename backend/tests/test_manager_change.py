@@ -131,7 +131,8 @@ def _residual(engine) -> int:
                 "SELECT COUNT(*) FROM eid_fund_manager_change_ann "
                 "WHERE ANNOUNCE_DETAIL_ID IN (999601,999602,999603,999604)",
                 f"SELECT COUNT(*) FROM eid_fund_info WHERE FUND_CODE='{FC}'",
-                f"SELECT COUNT(*) FROM eid_process_log WHERE PROCESS_TYPE='{PTYPE}'",
+                f"SELECT COUNT(*) FROM eid_process_log WHERE PROCESS_TYPE='{PTYPE}' "
+                "AND TARGET_ID IN ('999601','999602','999603','999604')",
                 "SELECT COUNT(*) FROM eid_raw_fetch_catalog "
                 "WHERE RAW_PATH LIKE 'document_pdf/9996%'",
                 f"SELECT COUNT(*) FROM eid_crawl_batch WHERE DOMAIN='{BATCH_DOM}'",

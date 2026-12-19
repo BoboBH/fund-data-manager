@@ -1,5 +1,5 @@
 """SQLAlchemy Core 表定义(11 张 eid_* 镜像表 + 份额主档 + 经理人员/管理公司落地表
-+ 通用处理台账 + 经理变更公告解析表, 与 alembic 0001-0009 DDL 一一对应)。
++ 通用处理台账 + 经理变更/申赎状态公告解析表, 与 alembic 0001-0010 DDL 一一对应)。
 
 约定:
 - 列名用数据库大写原名;
@@ -280,6 +280,25 @@ t_manager_change = Table("eid_fund_manager_change_ann", metadata,
     Column("CHANGE_DATE", Date),
     Column("OUT_MANAGERS", String(500)),
     Column("IN_MANAGERS", String(500)),
+    Column("CONFIDENCE", String(8), nullable=False),
+    Column("PARSE_NOTE", String(500)),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
+
+# ---------- 申赎状态公告落地表(SubsPipeline 落地;开放/暂停/恢复事件时序,
+# 一公告一基金一行;语义不明公告不产行;份额表当前状态快照由 ETL 统一处理层
+# 从本表派生, pipeline 不直写快照) ----------
+
+t_subs_ann = Table("eid_fund_subs_ann", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("ANNOUNCE_DETAIL_ID", BIGINT, nullable=False),
+    Column("FUND_CODE", String(16), nullable=False),
+    Column("FUND_SHORT_NAME", String(256)),
+    Column("REPORT_CODE", String(16), nullable=False),
+    Column("ACTION_TYPE", String(16), nullable=False),
+    Column("ANNOUNCE_DATE", Date),
+    Column("EFFECT_DATE", Date),
+    Column("MAX_PURCHASE", Numeric(18, 2)),
     Column("CONFIDENCE", String(8), nullable=False),
     Column("PARSE_NOTE", String(500)),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
