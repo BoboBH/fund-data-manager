@@ -5,6 +5,9 @@
 
 - 叶子码来源: 显式传入 codes 时不再请求字典接口; 缺省时首个 fetch_page 经
   prepare() 拉一次字典(publicAfficheSearchData), 整批缓存于 self._codes。
+- fund_code 单基金定向(缺省不过滤): aoData 携带 fundCode=该码; relkey/scope
+  带基金码使定向页与全量页互不覆盖。多基金由调用方逐基金各建一个采集器
+  (每次查询单码, 端点标准用法)。
 - relkey 只读缓存的 self._codes(带越界保护), 绝不触发 HTTP — prepare 必然
   已在 relkey 之前执行(基类先 fetch_page 后 relkey)。
 - 空页语义: rows 空但 total>0 是服务端异常形状 → 告警并前进到下一类型码
@@ -30,18 +33,22 @@ class BulletinIndexCollector(PagedCollector):
     endpoint = ENDPOINTS["bulletin_search"]
 
     def __init__(self, *a, start_date: str, end_date: str,
-                 codes: list[str] | None = None, **kw):
+                 codes: list[str] | None = None, fund_code: str | None = None, **kw):
         super().__init__(*a, **kw)
         self.start_date, self.end_date = start_date, end_date
         # codes=[] 与 codes=None 语义不同: 前者显式空集(不请求字典, 立即终止),
         # 后者缺省(经字典接口取全集) — 故用 is not None 判定
         self._codes = list(codes) if codes is not None else None
         self._codes_fetched = codes is not None
+        # fund_code 单基金定向(按基金处理): None/'' = 不过滤; 非空时 aoData 携带
+        # fundCode=该码(端点标准用法), relkey/scope 前缀基金码保证与全量采集互不覆盖
+        self.fund_code = fund_code or None
         self._anomalies: list[tuple[str, int, int]] = []  # (code, start, total) 异常页台账
 
     def scope(self):
         return {"start": self.start_date, "end": self.end_date,
-                "n_codes": len(self._codes) if self._codes is not None else "all"}
+                "n_codes": len(self._codes) if self._codes is not None else "all",
+                "fund": self.fund_code or "all"}
 
     def data_date(self, payload, cursor):
         return self.end_date
@@ -65,7 +72,8 @@ class BulletinIndexCollector(PagedCollector):
             return {"iTotalDisplayRecords": 0, "aaData": []}, None
         code = self._codes[cur["i"]]
         params = build_ao({"fundType": "", "reportType": code, "reportYear": "",
-                           "fundCompanyShortName": "", "fundCode": "", "fundShortName": "",
+                           "fundCompanyShortName": "", "fundCode": self.fund_code or "",
+                           "fundShortName": "",
                            "startUploadDate": self.start_date, "endUploadDate": self.end_date},
                           start=cur["start"], length=self.settings.page_size_bulletin)
         self._last_params = params  # 契约: 供基类登记 PARAM_JSON/PARAM_SHA256
@@ -113,7 +121,9 @@ class BulletinIndexCollector(PagedCollector):
         return stats
 
     def relkey(self, payload: dict, cursor: dict) -> str:
-        # 只读缓存的 _codes, 不触发 HTTP; 越界(重采时字典缩减)回退 "end"
+        # 只读缓存的 _codes, 不触发 HTTP; 越界(重采时字典缩减)回退 "end";
+        # fund_code 定向时前缀基金码(RAW_PATH 与全量页互不覆盖), 缺省路径不变
         cur = cursor or {"i": 0, "start": 0}
         code = self._codes[cur["i"]] if self._codes and cur["i"] < len(self._codes) else "end"
-        return f"{code}/{self.end_date}/p{cur['start']:06d}.json"
+        prefix = f"{self.fund_code}/" if self.fund_code else ""
+        return f"{prefix}{code}/{self.end_date}/p{cur['start']:06d}.json"

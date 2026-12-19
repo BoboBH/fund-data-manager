@@ -42,14 +42,20 @@ class FakeClient:
     字典端点 → dict_payload;FB030030 首页 → affiche_q3(20行), 翻页(start>0) →
     服务端异常形状(total 仍 12999 但 aaData 空);fb_exact_total=True 时首页
     total=20(与行数一致 → 干净单页即止);其余类型码 → 空数据。
-    calls 记完整 URL, reports 逐次记 reportType(字典调用记 None)。"""
+    fund_filter 非空(如 '110022')模拟服务端按 fundCode 定向: 仅 aoData fundCode
+    ==该值的 FB030030 请求回数据(aaData 行 fundCode 改写为该值, total=行数 →
+    干净单页), fundCode 不符一律空页 — 过滤值未随请求发出即 0 行, 反向证明
+    参数确实携带。calls 记完整 URL, reports 逐次记 reportType(字典调用记 None),
+    fundcodes 逐次记 aoData fundCode(字典调用不记)。"""
 
-    def __init__(self, fb_exact_total=False, dict_payload=DICT):
+    def __init__(self, fb_exact_total=False, dict_payload=DICT, fund_filter=None):
         self.calls = []
         self.reports = []
+        self.fundcodes = []
         self._last_result = None
         self._fb_exact = fb_exact_total
         self._dict = dict_payload
+        self._fund = fund_filter
 
     def get_json(self, path, params=None):
         self.calls.append(BASE + path)  # 记完整 URL, 对齐 EidClient(base_url + path) 契约
@@ -59,10 +65,17 @@ class FakeClient:
             ao = json.loads(params["aoData"])
             start = next(int(x["value"]) for x in ao if x["name"] == "iDisplayStart")
             rt = next(x["value"] for x in ao if x["name"] == "reportType")
-            if '"FB030030"' in params["aoData"]:
+            fcv = next(x["value"] for x in ao if x["name"] == "fundCode")
+            self.fundcodes.append(fcv)
+            if ('"FB030030"' in params["aoData"]
+                    and (self._fund is None or fcv == self._fund)):
                 if start == 0:
-                    body = ({"iTotalDisplayRecords": len(Q3["aaData"]), "aaData": Q3["aaData"]}
-                            if self._fb_exact else Q3)
+                    if self._fund is not None:  # 定向命中: 改写 fundCode 的合成行, 干净单页
+                        rows = [dict(r, fundCode=self._fund) for r in Q3["aaData"]]
+                        body = {"iTotalDisplayRecords": len(rows), "aaData": rows}
+                    else:
+                        body = ({"iTotalDisplayRecords": len(Q3["aaData"]), "aaData": Q3["aaData"]}
+                                if self._fb_exact else Q3)
                 else:
                     body = {"iTotalDisplayRecords": Q3["iTotalDisplayRecords"], "aaData": []}
             else:
@@ -189,3 +202,34 @@ def test_empty_dict_codes_fails_fast(tmp_path):
     assert "0 leaf codes" in (stats["error"] or "")
     assert fc.calls == [DICT_PATH]  # 只打了字典, 未空转搜索
     assert stats["requests"] == 0  # fetch_page 抛出早于首次登记
+
+
+def test_bulletin_fund_code_filter(tmp_path):
+    """fund_code 定向(按基金处理): build_ao 携带 fundCode=110022(fake 仅在
+    fundCode 相符时回数据 → stats["rows"]==20 反向证明参数确实随请求发出);
+    合成行(FUND_CODE 110022)落 eid_bulletin; SCOPE_JSON 带 "fund": "110022"
+    (与全量批次簿记互不复用); relkey 前缀基金码 → RAW_PATH unique 不覆盖全量页。
+    单码单页 exact total → 1 次请求干净终止, 无异常页。"""
+    engine = get_engine()
+    _clean(engine)
+    fc = FakeClient(fund_filter="110022")
+    col = BulletinIndexCollector(client=fc, store=RawStore(str(tmp_path)), engine=engine,
+                                 settings=S, start_date="2025-10-01", end_date="2025-10-31",
+                                 codes=["FB030030"], fund_code="110022")
+    stats = col.run()
+    assert stats["status"] == "DONE"
+    assert stats["requests"] == 1 and stats["rows"] == 20  # 单页即止: fundCode 不符回空页
+    assert fc.fundcodes == ["110022"]  # aoData 参数携带 fundCode=110022
+    with engine.begin() as c:
+        n = c.execute(sa.text(
+            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='FB030030' "
+            "AND FUND_CODE='110022'")).scalar()
+        scope = c.execute(sa.text(
+            "SELECT SCOPE_JSON FROM eid_crawl_batch "
+            "WHERE DOMAIN='bulletin_index'")).scalar()
+        cat = c.execute(sa.text(
+            "SELECT RAW_PATH FROM eid_raw_fetch_catalog "
+            "WHERE DOMAIN='bulletin_index' ORDER BY ID LIMIT 1")).scalar()
+    assert n == 20  # 合成行落库, FUND_CODE 随行保留
+    assert json.loads(scope)["fund"] == "110022"  # scope 带基金 → 批次不与全量互撞
+    assert "bulletin_index/110022/FB030030/2025-10-31/p000000.json" in cat  # relkey 带基金

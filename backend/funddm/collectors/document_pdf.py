@@ -69,10 +69,12 @@ def _register(conn, batch_id: str, domain: str, endpoint: str, params: dict,
 
 
 def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200,
-                report_codes: list[str] | None = None) -> dict:
+                report_codes: list[str] | None = None,
+                fund_codes: list[str] | None = None) -> dict:
     """扫描待下载公告(TABLE_NAME='PDF' 且 PDF_PATH 空且 UPLOAD_INFO_ID 非空),
     下载→三重校验→归档→登记→回填。report_codes 传入事件类代码可定向优先下载
-    (如分红/经理变更),不受全队列 ORDER BY 顺序约束。返回 stats dict:
+    (如分红/经理变更),不受全队列 ORDER BY 顺序约束;fund_codes 传入基金代码
+    (FUND_CODE IN, 可多码)按基金定向 — 两者叠加为 AND 交集。返回 stats dict:
     {"status": DONE|FAILED, "done": 归档数, "error": 摘要} — 中途异常批次
     FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
     if is_backed_off(engine, "document_pdf", ENDPOINTS["pdf"]):  # 批次级退避让路
@@ -82,13 +84,19 @@ def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200,
            "FROM eid_bulletin WHERE TABLE_NAME='PDF' AND PDF_PATH IS NULL "
            "AND UPLOAD_INFO_ID IS NOT NULL")
     params: dict = {"l": limit}
+    expanding: list[str] = []
     if report_codes:  # 定向事件类代码(分红/经理变更等): 只扫目标类型行
         sql += " AND REPORT_CODE IN :codes"
         params["codes"] = list(report_codes)
+        expanding.append("codes")
+    if fund_codes:  # 定向基金(按基金处理): 只扫该基金(多码 IN)的待下载行
+        sql += " AND FUND_CODE IN :fund_codes"
+        params["fund_codes"] = list(fund_codes)
+        expanding.append("fund_codes")
     sql += " ORDER BY ID LIMIT :l"
     stmt = sa.text(sql)
-    if report_codes:
-        stmt = stmt.bindparams(bindparam("codes", expanding=True))
+    if expanding:
+        stmt = stmt.bindparams(*(bindparam(n, expanding=True) for n in expanding))
     with engine.begin() as c:
         rows = c.execute(stmt, params).mappings().all()
     if not rows:

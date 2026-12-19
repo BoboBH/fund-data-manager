@@ -12,7 +12,8 @@
 - 混合行: 好行归档登记回填 + 毒行留痕同批共存 → done==1, 毒行 ERROR_MSG 含
   "invalid docs skipped", 计数 ROWS_DONE=成功数 / REQUESTS_DONE=扫描行数。
 - 定向过滤: report_codes 传事件类代码时扫描只命中目标类型行, 非目标行
-  (PDF_PATH 仍 NULL)不被触碰。
+  (PDF_PATH 仍 NULL)不被触碰;fund_codes 传基金代码同款(FUND_CODE IN),
+  与 report_codes 叠加为 AND 交集。
 
 隔离纪律(dev 库有真站积压行, ORDER BY ID 排在 fake 行之前):
 - fake 行 REPORT_CODE 一律用 ZZTESTxx 哨兵码(真站码表无 Z 前缀), pdf_backlog
@@ -104,7 +105,8 @@ def _clean(engine):
     真站历史簿记一概不动。"""
     with engine.begin() as c:
         c.execute(t_bulletin.delete().where(
-            t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999001, 999002, 999003, 999004])))
+            t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999001, 999002, 999003, 999004,
+                                                    999005, 999006])))
         c.execute(t_raw_fetch.delete().where(sa.or_(
             t_raw_fetch.c.PARAM_JSON.like('%"instanceid": 88800_%'),  # pdf 行: 仅 instanceid
             t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%'))))  # xbrl 行
@@ -259,6 +261,48 @@ def test_report_code_filter(tmp_path, monkeypatch):
     # cleanup (conditional): fixture 收尾会再跑一遍同款 _clean, 此处先行自清
     with engine.begin() as c:
         c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999003, 999004])))
+        c.execute(t_raw_fetch.delete().where(sa.or_(
+            t_raw_fetch.c.PARAM_JSON.like('%"instanceid": 88800_%'),  # pdf 行: 仅 instanceid
+            t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%'))))  # xbrl 行
+        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "document_pdf")
+                  .where(sa.or_(t_crawl_batch.c.TIME_ADD >= _T0,
+                                t_crawl_batch.c.SCOPE_JSON.in_(_TEST_SCOPES))))
+
+
+def test_pdf_backlog_fund_codes_filter(tmp_path, monkeypatch):
+    """fund_codes 定向过滤: 扫描 SQL 加 FUND_CODE IN 只命中目标基金行, 其他基金行
+    (PDF_PATH 仍 NULL)不被触碰 — 按基金处理(索引某基金公告后仅补该基金 PDF)。
+    哨兵码 ZZTEST04/ZZTEST05 隔离真站积压行; 与 report_codes 同批叠加
+    (AND 语义), 命交集仅 1 行。fake id 999005/999006 沿 9900xx 哨兵段,
+    fixture 收尾 _clean 同款条件兜底清理。"""
+    import funddm.collectors.document_pdf as dpdf
+    monkeypatch.setattr(dpdf, "_MIN_BYTES", 100)
+    engine = get_engine()
+    _clean(engine)
+    b_hit = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999005, "UPLOAD_INFO_ID": 888005,
+             "FUND_CODE": "110022", "REPORT_CODE": "ZZTEST04", "REPORT_NAME": "易方达季报",
+             "PDF_PATH": None}
+    b_skip = {**BULL, "UPLOAD_INFO_DETAIL_ID": 999006, "UPLOAD_INFO_ID": 888006,
+              "FUND_CODE": "863001", "REPORT_CODE": "ZZTEST05", "REPORT_NAME": "光大季报",
+              "PDF_PATH": None}
+    with engine.begin() as c:
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999005, 999006])))
+        insert_rows(c, t_bulletin, [b_hit, b_skip], ["PDF_PATH"])
+    fc = FakeClient(_tiny_pdf())
+    s = type("S", (), {"base_url": BASE})()
+    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10,
+                    report_codes=["ZZTEST04", "ZZTEST05"], fund_codes=["110022"])
+    assert r["done"] == 1 and r["status"] == "DONE" and len(fc.calls) == 1
+    assert fc.calls[0][1]["instanceid"] == 888005  # 只下载了 110022 行
+    with engine.begin() as c:
+        pmap = {x["udid"]: x["p"] for x in c.execute(sa.text(
+            "SELECT UPLOAD_INFO_DETAIL_ID udid, PDF_PATH p FROM eid_bulletin "
+            "WHERE UPLOAD_INFO_DETAIL_ID IN (999005, 999006)")).mappings().all()}
+    assert pmap[999005] and "888005.pdf" in pmap[999005]  # 目标基金回填
+    assert pmap[999006] is None                           # 非目标基金未被触碰
+    # cleanup (conditional): fixture 收尾会再跑一遍同款 _clean, 此处先行自清
+    with engine.begin() as c:
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999005, 999006])))
         c.execute(t_raw_fetch.delete().where(sa.or_(
             t_raw_fetch.c.PARAM_JSON.like('%"instanceid": 88800_%'),  # pdf 行: 仅 instanceid
             t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%'))))  # xbrl 行
