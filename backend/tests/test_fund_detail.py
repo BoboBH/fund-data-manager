@@ -12,13 +12,16 @@
   基金合同生效日期)经别名链并入解析器 — 断言按实测抽取值钉死(词表回归哨兵)。
   该页 基金合同生效日期 值为空、无经理/费率栏 → 此三字段留 None 属预期。
 
-目标基金用 dev 库现有 SKELETON 行 EID_FUND_ID='88'(博时精选混合, 050004;
-synthetic HTML 即按该基金编写)。其他 SKELETON 行在测试期间临时置 'HOLD'
-(结束按原值还原), 保证 ORDER BY ID 扫描只含目标行 — 扫描是全表性质的,
-不持有会撞上 dev 库其他骨架行。清理纪律: 只按 EID_FUND_ID='88' 与
-DOMAIN='fund_detail' 条件删除/重置。
+目标基金用 ZZ 哨兵键 EID_FUND_ID='ZZF88'(ZZ0004; synthetic HTML 按该键编写,
+测试自种 SKELETON 行)。历史 bug(2026-12-20 修复): 原用真实基金 88/050004,
+每跑一次 pytest 即把真实行重置 SKELETON+全字段 NULL、真实 registry 推进位清零。
+其他 SKELETON 行在测试期间临时置 'HOLD'(结束按原值还原), 保证 ORDER BY ID
+扫描只含目标行 — 扫描是全表性质的, 不持有会撞上 dev 库其他骨架行。
+清理纪律: 行只按哨兵键条件删除/重置; fund_detail 域簿记按 TIME_ADD >= _T0
+只动本进程新建行(真实补齐链的历史簿记不动)。
 """
 import sqlalchemy as sa
+from datetime import datetime, timedelta
 import pytest
 
 from funddm.eid.fund_detail_parser import parse_fund_detail
@@ -39,10 +42,13 @@ HTML = """
 <tr><td>管理费率</td><td>1.50%（每年）</td></tr>
 <tr><td>托管费率</td><td>0.25%（每年）</td></tr></table>"""
 
-FID, CODE = "88", "050004"  # dev 库现有 SKELETON 行(博时精选混合)
+FID, CODE = "ZZF88", "ZZ0004"  # ZZ 哨兵键(2026-12-20 事故修复: 原用真实基金
+                               # 88/050004, 每跑一次 pytest 将真实行重置 SKELETON+全 NULL)
 RESET_COLS = ["FULL_NAME", "FOUND_DATE", "CUSTODIAN_NAME", "MANAGER_NAME",
               "FUND_TYPE_NAME", "ORGAN_NAME", "MGMT_FEE_RATE", "CUSTODY_FEE_RATE",
               "INFO_STATUS"]
+_T0 = datetime.now().replace(microsecond=0) - timedelta(seconds=1)  # fund_detail 域是真实补齐链也在用的域(秒级地板),
+                                             # 清理/断言只看本进程新建簿记, 真实历史不动
 
 
 def test_parse_fields():
@@ -147,8 +153,23 @@ def solo_skeleton():
 
 def _clean(engine):
     with engine.begin() as c:
-        c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN == "fund_detail"))
-        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "fund_detail"))
+        c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN == "fund_detail",
+                                             t_raw_fetch.c.TIME_ADD >= _T0))
+        # 哨兵路径的 catalog 行: t_raw_fetch 即 eid_raw_fetch_catalog 表 — UK(RAW_PATH)
+        # 幂等复用使 TIME_ADD 钉在首次创建, 时间护栏对其无效; 只按哨兵 RAW_PATH 删,
+        # 真实路径行不动。
+        c.execute(t_raw_fetch.delete().where(
+            t_raw_fetch.c.DOMAIN == "fund_detail",
+            t_raw_fetch.c.RAW_PATH.like("%/ZZF88.html")))
+        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "fund_detail",
+                                               t_crawl_batch.c.TIME_ADD >= _T0))
+        # get_or_create_batch 按 SCOPE 复用批次 — 本测试的 scope n=1/n=2 与真实
+        # 补齐链(n>=200)永不重合; 历史 n=2 批次(此前测试运行遗留)按精确 scope 清除,
+        # 否则会被复用改写(TIME_ADD 时间护栏对其失效)。
+        c.execute(t_crawl_batch.delete().where(
+            t_crawl_batch.c.DOMAIN == "fund_detail",
+            t_crawl_batch.c.SCOPE_JSON.in_(['{"mode": "skeleton", "n": 1}',
+                                            '{"mode": "skeleton", "n": 2}'])))
         # 目标行重置为 SKELETON + 全字段 NULL(ODKU 幂等, 无则新建)
         insert_rows(c, t_fund_info, [{"EID_FUND_ID": FID, "FUND_CODE": CODE,
                                       "SHORT_NAME": "博时精选混合", "INFO_STATUS": "SKELETON",
@@ -183,9 +204,10 @@ def test_backlog_updates(tmp_path, solo_skeleton):
         reg = c.execute(sa.text("SELECT DETAIL_LAST_FETCH FROM eid_fund_registry "
                                 "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()
         cat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
-                                "WHERE DOMAIN='fund_detail'")).scalar()
+                                "WHERE DOMAIN='fund_detail' AND RAW_PATH LIKE '%/ZZF88.html'")).scalar()
         b = c.execute(sa.text("SELECT STATUS, ERROR_MSG FROM eid_crawl_batch "
-                              "WHERE DOMAIN='fund_detail'")).mappings().one()
+                              "WHERE DOMAIN='fund_detail' AND SCOPE_JSON=:s"),
+                      {"s": '{"mode": "skeleton", "n": 1}'}).mappings().one()
     assert st["INFO_STATUS"] == "FULL"
     assert st["FOUND_DATE"].isoformat() == "2004-06-22"
     assert st["FULL_NAME"] == "博时精选混合型证券投资基金"
@@ -211,9 +233,10 @@ def test_non200_skips_and_reports(tmp_path, solo_skeleton):
         reg = c.execute(sa.text("SELECT DETAIL_LAST_FETCH FROM eid_fund_registry "
                                 "WHERE EID_FUND_ID=:f"), {"f": FID}).scalar()
         ncat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
-                                 "WHERE DOMAIN='fund_detail'")).scalar()
+                                 "WHERE DOMAIN='fund_detail' AND RAW_PATH LIKE '%/ZZF88.html'")).scalar()
         b = c.execute(sa.text("SELECT STATUS, ERROR_MSG, ROWS_DONE, REQUESTS_DONE "
-                              "FROM eid_crawl_batch WHERE DOMAIN='fund_detail'")).mappings().one()
+                              "FROM eid_crawl_batch WHERE DOMAIN='fund_detail' "
+                              "AND SCOPE_JSON=:s"), {"s": '{"mode": "skeleton", "n": 1}'}).mappings().one()
     assert st == "SKELETON"  # 不推进, 下轮重试
     assert reg is None and ncat == 0  # 不登记不推进
     assert b["STATUS"] == "DONE" and b["ERROR_MSG"] and "404" in b["ERROR_MSG"]
@@ -241,9 +264,10 @@ def test_row_error_isolated(tmp_path, solo_skeleton):
             poison_st = c.execute(sa.text("SELECT INFO_STATUS FROM eid_fund_info "
                                           "WHERE EID_FUND_ID=:f"), {"f": POISON}).scalar()
             ncat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
-                                     "WHERE DOMAIN='fund_detail'")).scalar()
+                                     "WHERE DOMAIN='fund_detail' AND RAW_PATH LIKE '%/ZZF88.html'")).scalar()
             b = c.execute(sa.text("SELECT STATUS, ERROR_MSG, ROWS_DONE, REQUESTS_DONE "
-                                  "FROM eid_crawl_batch WHERE DOMAIN='fund_detail'")).mappings().one()
+                                  "FROM eid_crawl_batch WHERE DOMAIN='fund_detail' "
+                                  "AND SCOPE_JSON=:s"), {"s": '{"mode": "skeleton", "n": 2}'}).mappings().one()
         assert st == "FULL"
         assert poison_st == "SKELETON"  # 毒行不推进, 下轮重试
         assert ncat == 1  # 只登记好行

@@ -1,14 +1,17 @@
 """BulletinIndexCollector 测试: fake client 注入, 无 HTTP。
 
-fixture 作用域清理——dev 库只动 fixture 涉及的 3 个类型码行
-(按 REPORT_CODE IN 条件删除, 遵守条件删除纪律), 簿记表按 DOMAIN='bulletin_index'。
+隔离纪律(2026-12-20 事故后收紧): fixture 为真站响应, 加载后即哨兵化
+(真实类型码 → ZZ 哨兵码, 真实公告主键 → 9902xx 段, 真实基金码 → ZZ 段);
+测试产生的行全部带哨兵码, _clean 只按哨兵码删除 — 永不触碰真站历史行。
+(历史 bug: _clean 按 REPORT_CODE IN 真实码删除, 每跑一次 pytest 清空真站
+FC100050/FB030030/FB030020 全部行, 酿成 12-17/12-20 两次数据消失事故。)
 
-请求计数推演(显式 codes=[FB030030, FC100050, FB030020];start 按 len(rows) 前进,
+请求计数推演(显式 codes=[ZZFB0030, ZZFC0050, ZZFB0020];start 按 len(rows) 前进,
 fake 首页只回 20 行 → 下页 start=20 而非 page_size):
   iter1 i0/start0 → Q3(20行, total=12999) → nxt{i0,start20}       (client 1 次)
   iter2 i0/start20 → 空页但 total 仍 12999 → 异常告警, 前进下一码   (client 2 次)
-  iter3 i1 FC100050 → 空 → nxt{i2,start0}                         (client 3 次)
-  iter4 i2 FB030020 → 空 → i+1==len → nxt=None, 循环结束           (client 4 次)
+  iter3 i1 ZZFC0050 → 空 → nxt{i2,start0}                         (client 3 次)
+  iter4 i2 ZZFB0020 → 空 → i+1==len → nxt=None, 循环结束           (client 4 次)
 末码之后直接 nxt=None, 不存在 i>=len 的终止探测迭代 → fetch_page 4 次,
 client 4 次, stats["requests"]=4, rows=20。
 """
@@ -31,6 +34,32 @@ EMPTY = {"iTotalDisplayRecords": 0, "aaData": []}
 BASE = "https://eid.csrc.gov.cn"
 DICT_PATH = BASE + "/fund/disclose/publicAfficheSearchData.json"
 
+# ── fixture 哨兵化(2026-12-20 事故修复)──────────────────────────────────────
+# search_dict/affiche_q3 均为真站响应快照, 含真实类型码与真实公告主键
+# (uploadInfoDetailId=1428975 等)。历史 bug: _clean 按 REPORT_CODE IN 真实码删除,
+# 每跑一次 pytest 即清空真站 FC100050/FB030030/FB030020 全部行(12-17 与 12-20
+# 两次事故, 最大一次 4,862 行)。现改为: fixture 加载后立即把真实码重映射为哨兵码,
+# Q3 行公告主键改入 9902xx 哨兵段、基金码改 ZZ 段 — 测试全程不再产生/删除任何
+# 真实码行, 清理条件只可能命中哨兵。
+_REAL_TO_ZZ = {"FB030030": "ZZFB0030", "FC100050": "ZZFC0050", "FB030020": "ZZFB0020"}
+
+
+def _sanitize_fixtures() -> None:
+    for item in (DICT.get("reportTypeList") or []):
+        for code in list(item):
+            if code in _REAL_TO_ZZ:
+                item[_REAL_TO_ZZ[code]] = item.pop(code)
+    for i, row in enumerate(Q3.get("aaData") or []):
+        if row.get("reportCode") in _REAL_TO_ZZ:
+            row["reportCode"] = _REAL_TO_ZZ[row["reportCode"]]
+        row["uploadInfoDetailId"] = 990201 + i  # 真站公告主键 → 哨兵段
+        row["uploadInfoId"] = 880201 + i
+        if row.get("fundCode"):
+            row["fundCode"] = "ZZF863"  # 真站基金码 863001 → 哨兵码
+
+
+_sanitize_fixtures()
+
 
 class S:
     page_size_bulletin = 200
@@ -39,11 +68,11 @@ class S:
 
 class FakeClient:
     """模拟 EidClient.get_json 契约(_last_result 缓存原始字节):
-    字典端点 → dict_payload;FB030030 首页 → affiche_q3(20行), 翻页(start>0) →
+    字典端点 → dict_payload;ZZFB0030 首页 → affiche_q3(20行), 翻页(start>0) →
     服务端异常形状(total 仍 12999 但 aaData 空);fb_exact_total=True 时首页
     total=20(与行数一致 → 干净单页即止);其余类型码 → 空数据。
     fund_filter 非空(哨兵码如 'ZZTF01')模拟服务端按 fundCode 定向: 仅 aoData
-    fundCode==该值的 FB030030 请求回数据 — 回的是全合成哨兵行(FUND_CODE=该哨兵,
+    fundCode==该值的 ZZFB0030 请求回数据 — 回的是全合成哨兵行(FUND_CODE=该哨兵,
     REPORT_CODE=ZZTEST06, 主键 990101+, 名称带 ZZTF, idStr=None), 不改写真站行
     主键/名称 → ODKU 不触碰真站既有行;fundCode 不符一律空页 — 过滤值未随请求
     发出即 0 行, 反向证明参数确实携带。calls 记完整 URL, reports 逐次记
@@ -68,7 +97,7 @@ class FakeClient:
             rt = next(x["value"] for x in ao if x["name"] == "reportType")
             fcv = next(x["value"] for x in ao if x["name"] == "fundCode")
             self.fundcodes.append(fcv)
-            if ('"FB030030"' in params["aoData"]
+            if ('"ZZFB0030"' in params["aoData"]
                     and (self._fund is None or fcv == self._fund)):
                 if start == 0:
                     if self._fund is not None:  # 定向命中: 全合成哨兵行, 干净单页
@@ -99,7 +128,7 @@ class FakeClient:
 def _clean(engine):
     with engine.begin() as c:
         c.execute(t_bulletin.delete().where(
-            t_bulletin.c.REPORT_CODE.in_(["FB030030", "FC100050", "FB030020"])))
+            t_bulletin.c.REPORT_CODE.in_(["ZZFB0030", "ZZFC0050", "ZZFB0020"])))
         c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "bulletin_index"))
         c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN == "bulletin_index"))
 
@@ -114,11 +143,11 @@ def _mk(tmp_path, engine, codes, fb_exact_total=False):
 
 
 def test_bulletin_daily_explicit_codes(tmp_path, caplog):
-    """显式 codes → 不请求字典;FB030030 20行落库;异常空页告警并推进下一码;
-    请求计数: 4 次(2页FB030030 + FC100050 + FB030020), 无终止探测迭代。"""
+    """显式 codes → 不请求字典;ZZFB0030 20行落库;异常空页告警并推进下一码;
+    请求计数: 4 次(2页ZZFB0030 + ZZFC0050 + ZZFB0020), 无终止探测迭代。"""
     engine = get_engine()
     _clean(engine)
-    col, fc = _mk(tmp_path, engine, ["FB030030", "FC100050", "FB030020"])
+    col, fc = _mk(tmp_path, engine, ["ZZFB0030", "ZZFC0050", "ZZFB0020"])
     with caplog.at_level(logging.WARNING, logger="funddm.bulletin"):
         logging.getLogger("funddm.bulletin").disabled = False  # alembic fileConfig 残留兜底
         stats = col.run()
@@ -128,7 +157,7 @@ def test_bulletin_daily_explicit_codes(tmp_path, caplog):
     assert fc.calls.count(DICT_PATH) == 0  # 显式 codes → 不请求字典
     with engine.begin() as c:
         n = c.execute(sa.text(
-            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='FB030030'")).scalar()
+            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='ZZFB0030'")).scalar()
         cat = c.execute(sa.text(
             "SELECT ID, DATA_DATE, RAW_PATH, ENDPOINT FROM eid_raw_fetch_catalog "
             "WHERE DOMAIN='bulletin_index' ORDER BY ID LIMIT 1")).mappings().first()
@@ -141,20 +170,20 @@ def test_bulletin_daily_explicit_codes(tmp_path, caplog):
     assert n == 20
     assert n_cat == 4  # 4 页全部登记(含异常空页)
     assert cat["DATA_DATE"].isoformat() == "2025-10-31"  # 窗口末日
-    assert "bulletin_index/FB030030/2025-10-31/p000000.json" in cat["RAW_PATH"]
+    assert "bulletin_index/ZZFB0030/2025-10-31/p000000.json" in cat["RAW_PATH"]
     assert cat["ENDPOINT"] == "/fund/disclose/advanced_search_report.do"
     # 异常空页: total=12999 但 0 行 → 告警且游标推进(下一码), 不死循环
-    assert "FB030030" in caplog.text and "but returned 0 rows" in caplog.text
+    assert "ZZFB0030" in caplog.text and "but returned 0 rows" in caplog.text
     # 异常页持久化: stats 计数 + 批次 ERROR_MSG(DONE 且非空 ERROR_MSG = 运维信号)
     assert stats["anomaly_pages"] == 1
     assert batch["STATUS"] == "DONE"
-    assert "anomaly_pages" in batch["ERROR_MSG"] and "FB030030@20 total=12999" in batch["ERROR_MSG"]
+    assert "anomaly_pages" in batch["ERROR_MSG"] and "ZZFB0030@20 total=12999" in batch["ERROR_MSG"]
 
 
 def test_dict_fetch_when_codes_omitted(tmp_path):
     """codes 缺省 → 首个 fetch_page 触发 prepare 拉字典, 整批仅 1 次(后续页走缓存);
-    字典 84 码全走 fake 空数据, FB030030(index 18) 命中 Q3 → 2 次请求。
-    请求计数: 1 字典 + 85 次搜索(18 前置码 + FB030030 两页 + 65 后置码);
+    字典 84 码全走 fake 空数据, ZZFB0030(index 18) 命中 Q3 → 2 次请求。
+    请求计数: 1 字典 + 85 次搜索(18 前置码 + ZZFB0030 两页 + 65 后置码);
     stats["requests"]=85(字典在首个迭代内部, 不单计)。
     末码后 nxt=None 直接结束, 无 i>=len 终止探测迭代。"""
     engine = get_engine()
@@ -169,19 +198,19 @@ def test_dict_fetch_when_codes_omitted(tmp_path):
     assert stats["rows"] == 20
     with engine.begin() as c:
         n = c.execute(sa.text(
-            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='FB030030'")).scalar()
+            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='ZZFB0030'")).scalar()
     assert n == 20
 
 
 def test_bulletin_clean_single_page_advance(tmp_path, caplog):
-    """FB030030 total==行数 → 干净单页推进(最热分支): 该码仅 1 次请求, 直接下一码,
+    """ZZFB0030 total==行数 → 干净单页推进(最热分支): 该码仅 1 次请求, 直接下一码,
     无异常告警、无异常页计数。
     (`rows and` 守卫的意义: 若退化为单一 `nxt_start < total` 条件, 空页
     (rows=0, total>0)会命中 start+0<total → 原游标原样重抓 → 基类无进展守卫
     熔断整批, 后续类型码全部丢失——由上一测试的异常形状覆盖。)"""
     engine = get_engine()
     _clean(engine)
-    col, fc = _mk(tmp_path, engine, ["FB030030", "FC100050", "FB030020"],
+    col, fc = _mk(tmp_path, engine, ["ZZFB0030", "ZZFC0050", "ZZFB0020"],
                   fb_exact_total=True)
     with caplog.at_level(logging.WARNING, logger="funddm.bulletin"):
         logging.getLogger("funddm.bulletin").disabled = False  # alembic fileConfig 残留兜底
@@ -189,12 +218,12 @@ def test_bulletin_clean_single_page_advance(tmp_path, caplog):
     assert stats["status"] == "DONE"
     assert stats["requests"] == 3 and stats["rows"] == 20  # 单页即止: 3 码 3 请求
     assert len(fc.calls) == 3
-    assert fc.reports == ["FB030030", "FC100050", "FB030020"]  # 推进顺序;FB030030 仅 1 请求
+    assert fc.reports == ["ZZFB0030", "ZZFC0050", "ZZFB0020"]  # 推进顺序;ZZFB0030 仅 1 请求
     assert "but returned 0 rows" not in caplog.text  # 干净推进, 无异常告警
     assert "anomaly_pages" not in stats
     with engine.begin() as c:
         n = c.execute(sa.text(
-            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='FB030030'")).scalar()
+            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='ZZFB0030'")).scalar()
     assert n == 20
 
 
@@ -228,7 +257,7 @@ def test_bulletin_fund_code_filter(tmp_path):
     fc = FakeClient(fund_filter="ZZTF01")
     col = BulletinIndexCollector(client=fc, store=RawStore(str(tmp_path)), engine=engine,
                                  settings=S, start_date="2025-10-01", end_date="2025-10-31",
-                                 codes=["FB030030"], fund_code="ZZTF01")
+                                 codes=["ZZFB0030"], fund_code="ZZTF01")
     stats = col.run()
     batch_id = col.batch_id  # 本测批次: 清理与断言都锚定它, 不按 DOMAIN 扫真站簿记
     try:
@@ -248,7 +277,7 @@ def test_bulletin_fund_code_filter(tmp_path):
                 "ORDER BY ID LIMIT 1"), {"b": batch_id}).scalar()
         assert n == 20  # 合成哨兵行落库, FUND_CODE 随行保留
         assert json.loads(scope)["fund"] == "ZZTF01"  # scope 带基金 → 批次不与全量互撞
-        assert "bulletin_index/ZZTF01/FB030030/2025-10-31/p000000.json" in cat  # relkey 带基金
+        assert "bulletin_index/ZZTF01/ZZFB0030/2025-10-31/p000000.json" in cat  # relkey 带基金
     finally:
         # 条件自清(仅哨兵行, 不触碰真站历史簿记) + 0 残留断言
         with engine.begin() as c:
