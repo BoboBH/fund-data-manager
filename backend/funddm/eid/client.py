@@ -1,6 +1,8 @@
 from __future__ import annotations
-import json, logging, time
+import json, logging, random, time
 import requests
+
+from funddm.eid.endpoints import ENDPOINTS
 
 HEADERS = {
     "Accept": "application/json, text/javascript, */*; q=0.01",
@@ -62,6 +64,48 @@ class EidClient:
             return json.loads(r.content)
         except ValueError as e:
             raise EidFetchError(f"{path} non-JSON body ({r.content_type}): {e}") from e
+
+    def _post(self, path: str, data: dict) -> "FetchResult":
+        """单次表单 POST(不重试——validate 等非关键探测)。节流后发出, 网络
+        异常带健康簿记上抛, 调用方兜底折叠。"""
+        url = self.base_url + path
+        domain = path.strip("/").split("/")[1] if path.count("/") >= 2 else "misc"
+        self.limiter.acquire()
+        try:
+            resp = self.session.post(url, data=data, headers=HEADERS,
+                                     timeout=self.settings.request_timeout)
+        except requests.RequestException as e:
+            self._health(domain, path, False, f"{type(e).__name__}: {e}")
+            raise
+        self._health(domain, path, resp.status_code < 400, f"HTTP {resp.status_code}")
+        return FetchResult(resp.content, resp.status_code,
+                           resp.headers.get("Content-Type", ""), url)
+
+    def validate_fund(self, code: str) -> str | None:
+        """validate_fund.do 在架探测: 表单 {'cFundCode': code, 't': 随机} 单次 POST。
+        isSuccess=true → str(fundId); 不在架(QDII 美元份额等)/HTTP 非 200/非 JSON/
+        网络异常 → None(不外抛不重试, 探测失败不阻断批量)。"""
+        data = {"cFundCode": code, "t": f"{random.random():.16f}"}
+        try:
+            r = self._post(ENDPOINTS["validate"], data)
+        except requests.RequestException as e:
+            self.log.warning("validate_fund %s network error: %s", code, e)
+            return None
+        if r.status_code != 200:
+            self.log.warning("validate_fund %s HTTP %s", code, r.status_code)
+            return None
+        try:
+            d = json.loads(r.content)
+        except ValueError:
+            self.log.warning("validate_fund %s non-JSON body (%s)", code, r.content_type)
+            return None
+        if not d.get("isSuccess"):
+            return None
+        fid = d.get("fundId")
+        if fid is None:
+            self.log.warning("validate_fund %s isSuccess but no fundId", code)
+            return None
+        return str(fid)
 
     def _health(self, domain, endpoint, ok, note):
         if self.on_health:

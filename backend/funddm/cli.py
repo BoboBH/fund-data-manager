@@ -63,6 +63,14 @@ def main():
     p13.add_argument("--fund-code", required=True, help="单基金代码, 如 000032")
     p13.add_argument("--start", default="2025-06-01", help="索引回溯起点 YYYY-MM-DD(缺省 2025-06-01)")
     p13.add_argument("--end", default=None, help="索引终点 YYYY-MM-DD(缺省今日)")
+    p14 = sub.add_parser("fund-info-pipeline",
+                         help="多基金信息域统一编排(真站, 逐基金节流): validate在架探测→"
+                              "概要全流程(主档经理基准投资文本/份额费率)→FC100050经理公告"
+                              "月度切片索引; 收尾整批一次: PDF定向清仓→事件解析→人员派生→"
+                              "份额主档重建")
+    p14.add_argument("--codes", nargs="+", required=True, help="基金代码清单, 如 110022 166025")
+    p14.add_argument("--start", default="2025-06-01", help="窗口起点 YYYY-MM-DD(缺省 2025-06-01)")
+    p14.add_argument("--end", default=None, help="窗口终点 YYYY-MM-DD(缺省今日)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -126,6 +134,10 @@ def main():
         from funddm.collectors.gaiyao import gaiyao_refresh
         stats = gaiyao_refresh(engine, client, store, s, fund_code=args.fund_code,
                                start_date=args.start, end_date=args.end)
+    elif args.cmd == "fund-info-pipeline":
+        from funddm.pipelines.fund_info import fund_info_pipeline
+        stats = fund_info_pipeline(engine, client, store, s, codes=args.codes,
+                                   start_date=args.start, end_date=args.end)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码

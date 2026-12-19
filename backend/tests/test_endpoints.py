@@ -28,3 +28,4 @@ def test_endpoint_paths():
     assert ENDPOINTS["xbrl_view"] == "/fund/disclose/instance_html_view.do"
     assert ENDPOINTS["fund_detail"] == "/fund/disclose/fund_detail.do"
     assert ENDPOINTS["company_affiche"] == "/fund/disclose/fund_compay_affiche.do"
+    assert ENDPOINTS["validate"] == "/fund/disclose/validate_fund.do"

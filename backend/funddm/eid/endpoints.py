@@ -10,6 +10,9 @@ ENDPOINTS = {
     "xbrl_view":       "/fund/disclose/instance_html_view.do",
     "fund_detail":     "/fund/disclose/fund_detail.do",
     "company_affiche": "/fund/disclose/fund_compay_affiche.do",
+    # 基金在架探测: POST 表单 {'cFundCode': 码, 't': 随机数} → {"fundId": n, "isSuccess": true}
+    # / {"isSuccess": false}(不在架, 如 QDII 美元份额)。pipeline 逐基金前置校验用。
+    "validate":        "/fund/disclose/validate_fund.do",
 }
 
 def build_ao(extra: dict | None = None, start: int = 0, length: int = 200,
