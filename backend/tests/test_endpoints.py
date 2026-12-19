@@ -27,3 +27,4 @@ def test_endpoint_paths():
     assert ENDPOINTS["pdf"] == "/fund/disclose/instance_show_pdf_id.do"
     assert ENDPOINTS["xbrl_view"] == "/fund/disclose/instance_html_view.do"
     assert ENDPOINTS["fund_detail"] == "/fund/disclose/fund_detail.do"
+    assert ENDPOINTS["company_affiche"] == "/fund/disclose/fund_compay_affiche.do"

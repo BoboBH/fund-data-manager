@@ -9,6 +9,7 @@ ENDPOINTS = {
     "pdf":             "/fund/disclose/instance_show_pdf_id.do",
     "xbrl_view":       "/fund/disclose/instance_html_view.do",
     "fund_detail":     "/fund/disclose/fund_detail.do",
+    "company_affiche": "/fund/disclose/fund_compay_affiche.do",
 }
 
 def build_ao(extra: dict | None = None, start: int = 0, length: int = 200,

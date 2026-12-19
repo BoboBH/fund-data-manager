@@ -22,7 +22,7 @@ D:/Python312/python.exe -m venv .venv
 .venv/Scripts/python.exe -m pytest -v
 ```
 
-CLI 入口：`python -m funddm.cli <子命令>`（共 10 个，见下）。所有子命令返回含 `status`
+CLI 入口：`python -m funddm.cli <子命令>`（共 11 个，见下）。所有子命令返回含 `status`
 的 stats dict，`status=DONE` → 退出码 0，否则 1。
 
 | 子命令 | 作用 |
@@ -37,6 +37,7 @@ CLI 入口：`python -m funddm.cli <子命令>`（共 10 个，见下）。所�
 | `weekly-dict` | 公告搜索字典 JSON 审计留档 |
 | `shareclass-refresh` | 扫描 raw nav_snapshot 重建 `eid_fund_shareclass_info` 份额主档（无真站请求） |
 | `manager-info-refresh` | 从 `eid_event_manager` 派生 `eid_fund_manager_info` 经理人员行（DISTINCT+ODKU，无真站请求） |
+| `company-refresh` | 拉取 EID 公告公司名单端点落地 `eid_fund_mgmt_company`（单次真站请求，~150 家；属性列占位 NULL 待用户 ETL 补齐） |
 
 ## 真站冒烟手册（全部人工执行，按顺序）
 
