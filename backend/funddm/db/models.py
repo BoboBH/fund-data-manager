@@ -211,6 +211,17 @@ t_shareclass = Table("eid_fund_shareclass_info", metadata,
     Column("EXCHANGE", String(16)),
     Column("INCEPTION_DATE", Date),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+    # 富化列(0006 ALTER 追加, 物理列序在 TIMESTAMP 审计列之后; shareclass-enrich 刷新):
+    # 费率来自 FC140010 最新事件 NEW_RATE(HIGH/MEDIUM); 申赎状态/限额来自 FC190 系
+    # 公告正文规则+标题关键词; MIN_PURCHASE 为招募书二期解析占位(恒 NULL)。
+    Column("MGMT_FEE_RATE", Numeric(12, 6)),
+    Column("CUSTODY_FEE_RATE", Numeric(12, 6)),
+    Column("SALES_FEE_RATE", Numeric(12, 6)),
+    Column("SUBS_STATUS", String(20)),
+    Column("SUBS_STATUS_DATE", Date),
+    Column("MAX_PURCHASE", Numeric(18, 2)),
+    Column("MIN_PURCHASE", Numeric(18, 2)),
+    Column("ENRICH_DATE", Date),
 )
 
 # ---------- 经理人员落地表(事件派生;GENDER/BIRTH_YEAR/EDUCATION/BIO 为 EID 无源占位列) ----------

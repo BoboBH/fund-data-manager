@@ -52,6 +52,8 @@ def main():
                          help="从 eid_event_manager 派生 eid_fund_manager_info 经理人员行(无真站请求)")
     p11 = sub.add_parser("company-refresh",
                          help="拉取 EID 公募管理公司名单端点落地 eid_fund_mgmt_company(单次真站请求)")
+    p12 = sub.add_parser("shareclass-enrich",
+                         help="富化 eid_fund_shareclass_info: 申赎状态/大额限额(FC190系公告规则)+费率(FC140010事件派生, 无真站请求)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -107,6 +109,9 @@ def main():
     elif args.cmd == "company-refresh":
         from funddm.collectors.mgmt_company import company_refresh
         stats = company_refresh(engine, client)
+    elif args.cmd == "shareclass-enrich":
+        from funddm.collectors.shareclass_enrich import shareclass_enrich
+        stats = shareclass_enrich(engine, client, s.data_root)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码
