@@ -139,10 +139,11 @@ def test_exchange_infer(tmp_path, clean_db):
 
 
 def test_models_mirror_covers_shareclass():
-    """镜像锁: 0002 迁移与 models 双侧登记 fund_shareclass_info(10 列, 序一致)。"""
+    """镜像锁: 0002 建表+0003 更名后与 models 双侧登记 eid_fund_shareclass_info(10 列, 序一致)。"""
     from tests.test_models_mirror import _parse_tables
     parsed = _parse_tables()
-    assert "fund_shareclass_info" in parsed
-    assert parsed["fund_shareclass_info"] == ["ID", "CODE", "EID_FUND_ID", "CLASS_CODE",
+    assert "fund_shareclass_info" not in parsed  # 0003 已更名, 旧名不再登记
+    assert "eid_fund_shareclass_info" in parsed
+    assert parsed["eid_fund_shareclass_info"] == ["ID", "CODE", "EID_FUND_ID", "CLASS_CODE",
                                               "NAME", "SHARE_SEQ", "EXCHANGE",
                                               "INCEPTION_DATE", "TIME_ADD", "TIME_UPDATE"]

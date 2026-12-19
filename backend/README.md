@@ -35,7 +35,7 @@ CLI 入口：`python -m funddm.cli <子命令>`（共 9 个，见下）。所有
 | `fund-info-backfill [--limit N]` | 基金详情页补齐 SKELETON → FULL |
 | `events-parse [--lookback N]` | 近 N 天事件类公告解析入 4 张 eid_event_* 表 |
 | `weekly-dict` | 公告搜索字典 JSON 审计留档 |
-| `shareclass-refresh` | 扫描 raw nav_snapshot 重建 `fund_shareclass_info` 份额主档（无真站请求） |
+| `shareclass-refresh` | 扫描 raw nav_snapshot 重建 `eid_fund_shareclass_info` 份额主档（无真站请求） |
 
 ## 真站冒烟手册（全部人工执行，按顺序）
 

@@ -1,7 +1,7 @@
-"""份额宇宙主档刷新(fund_shareclass_info;raw nav_snapshot 下游聚合,无 HTTP)。
+"""份额宇宙主档刷新(eid_fund_shareclass_info;raw nav_snapshot 下游聚合,无 HTTP)。
 
 扫描 data_root/nav_snapshot/**/*.json 的 aaData 净值披露行,按份额代码(CODE)
-聚合重建 fund_shareclass_info。写入口径为 ODKU 幂等 upsert(UK CODE),不删旧行
+聚合重建 eid_fund_shareclass_info。写入口径为 ODKU 幂等 upsert(UK CODE),不删旧行
 ——份额下架/清盘行保留,由后续精化流程处理:
 
 - EID_FUND_ID/CLASS_CODE: 该 CODE 下净值估值日(distinct valuationDate)天数最多的
@@ -91,7 +91,7 @@ def _scan_raw(data_root: str) -> tuple[dict, dict]:
 
 
 def shareclass_refresh(engine, data_root: str) -> dict:
-    """重建 fund_shareclass_info(ODKU 幂等)。返回 {"status", "codes", ...}。"""
+    """重建 eid_fund_shareclass_info(ODKU 幂等)。返回 {"status", "codes", ...}。"""
     try:
         groups, book = _scan_raw(data_root)
         # 族成立日播种: 全量载入 eid_fund_info 的 FOUND_DATE(dev 库 ~14k 行, 单查可行)

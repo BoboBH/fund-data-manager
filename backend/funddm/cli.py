@@ -43,7 +43,7 @@ def main():
     p7 = sub.add_parser("events-parse"); p7.add_argument("--lookback", type=int, default=3)
     p8 = sub.add_parser("weekly-dict")
     p9 = sub.add_parser("shareclass-refresh",
-                        help="扫描 raw nav_snapshot 重建 fund_shareclass_info 份额主档(无真站请求)")
+                        help="扫描 raw nav_snapshot 重建 eid_fund_shareclass_info 份额主档(无真站请求)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:

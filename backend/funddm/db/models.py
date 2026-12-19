@@ -198,9 +198,9 @@ t_event_split = Table("eid_event_split", metadata,
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
 )
 
-# ---------- 份额级主档(业务主档;表名无 eid_ 前缀为用户指定,非 EID 镜像表) ----------
+# ---------- 份额级主档(业务主档而非 EID 镜像表;表名已对齐 eid_ 前缀规范) ----------
 
-t_shareclass = Table("fund_shareclass_info", metadata,
+t_shareclass = Table("eid_fund_shareclass_info", metadata,
     Column("ID", BIGINT, primary_key=True),
     Column("CODE", String(16), nullable=False),
     Column("EID_FUND_ID", String(16), nullable=False),

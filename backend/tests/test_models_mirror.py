@@ -10,11 +10,15 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
 MIGRATIONS = sorted((BASE / "alembic" / "versions").glob("0*.py"))
-EXPECTED_TABLES = 11 + 1  # 0001 的 11 张 eid_* 表 + 0002 的 fund_shareclass_info
+EXPECTED_TABLES = 11 + 1  # 0001 的 11 张 eid_* 表 + 0002 的份额主档(0003 更名 eid_fund_shareclass_info)
 
 
 def _parse_tables() -> dict[str, list[str]]:
-    """解析全部迁移文件的 DDL 列表为 {表名: [列名,...]}(按文件序×DDL 出现顺序)。"""
+    """解析全部迁移文件的 DDL 列表为 {表名: [列名,...]}(按文件序×DDL 出现顺序)。
+
+    迁移可另声明 RENAMES = {旧名: 新名}(RENAME TABLE 类变更),解析完该文件
+    的 DDL 后按序改写登记表名,使镜像锁始终对齐表的最终形态。
+    """
     tables: dict[str, list[str]] = {}
     for m in MIGRATIONS:
         spec = importlib.util.spec_from_file_location(f"migration_{m.stem}", m)
@@ -25,6 +29,9 @@ def _parse_tables() -> dict[str, list[str]]:
             # 列定义行均以反引号列名开头;PRIMARY KEY/UNIQUE KEY/KEY 行以关键字开头,天然排除
             cols = re.findall(r"^\s*`(\w+)`", sql, re.M)
             tables[name] = cols
+        for old, new in getattr(mod, "RENAMES", {}).items():
+            assert old in tables, f"{m.stem} RENAMES 源表 {old} 未在前序迁移登记"
+            tables[new] = tables.pop(old)
     return tables
 
 

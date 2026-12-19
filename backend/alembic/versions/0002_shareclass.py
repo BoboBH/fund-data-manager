@@ -5,6 +5,9 @@
 与文件 docstring 中注明。逻辑外键 EID_FUND_ID→eid_fund_info.EID_FUND_ID,
 无物理外键(项目约定)。
 
+后续变更: 0003 已将该表 RENAME 为 `eid_fund_shareclass_info`(对齐 eid_ 前缀
+规范),上注命名 rationale 作废;本迁移 DDL 保留历史原貌。
+
 恢复注记: MySQL DDL 自动提交, upgrade 中途失败需手工
 DROP TABLE fund_shareclass_info 后重跑(见 downgrade)。
 """
