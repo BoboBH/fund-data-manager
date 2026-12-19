@@ -14,6 +14,8 @@
 - 定向过滤: report_codes 传事件类代码时扫描只命中目标类型行, 非目标行
   (PDF_PATH 仍 NULL)不被触碰;fund_codes 传基金代码同款(FUND_CODE IN),
   与 report_codes 叠加为 AND 交集。
+- order_desc: ORDER BY ID DESC 时扫描自最新行起, 申赎状态类公告(FC190系)
+  按此下载保证部分下载时每只基金的最新状态先入库(下载序反转)。
 
 隔离纪律(dev 库有真站积压行, ORDER BY ID 排在 fake 行之前):
 - fake 行 REPORT_CODE 一律用 ZZTESTxx 哨兵码(真站码表无 Z 前缀), pdf_backlog
@@ -21,7 +23,7 @@
 - xbrl_backlog 暂无过滤参数, 依赖真站行 XBRL_INSTANCE_ID 为空的现状(2026-12);
   若将来真站出现 XBRL 行, 该测试需先加同款过滤参数。
 清理纪律(只删测试自留痕, 不碰真站历史簿记):
-- bulletin 按 fake UPLOAD_INFO_DETAIL_ID (999001-999004) 条件删除;
+- bulletin 按 fake UPLOAD_INFO_DETAIL_ID (999001-999006 / 990107-990108) 条件删除;
 - catalog 按 fake 参数前缀(pdf 行仅含 instanceid: LIKE '%"instanceid": 88800_%';
   xbrl 行含 uploadInfoDetailId: LIKE '%"uploadInfoDetailId": 99900_%');
 - 台账/批次查询一律按 fake 参数或测试形态 scope 过滤 —— dev 库已有真站
@@ -106,9 +108,11 @@ def _clean(engine):
     with engine.begin() as c:
         c.execute(t_bulletin.delete().where(
             t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([999001, 999002, 999003, 999004,
-                                                    999005, 999006])))
+                                                    999005, 999006, 990107, 990108])))
         c.execute(t_raw_fetch.delete().where(sa.or_(
             t_raw_fetch.c.PARAM_JSON.like('%"instanceid": 88800_%'),  # pdf 行: 仅 instanceid
+            # order_desc 测试行(999001-999006 段之外的另一哨兵段), 全串精确匹配零误伤
+            t_raw_fetch.c.PARAM_JSON.in_(["{\"instanceid\": 990107}", "{\"instanceid\": 990108}"]),
             t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%'))))  # xbrl 行
         c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN.in_(["document_pdf", "xbrl_instance"]))
                   .where(sa.or_(t_crawl_batch.c.TIME_ADD >= _T0,
@@ -306,6 +310,52 @@ def test_pdf_backlog_fund_codes_filter(tmp_path, monkeypatch):
         c.execute(t_raw_fetch.delete().where(sa.or_(
             t_raw_fetch.c.PARAM_JSON.like('%"instanceid": 88800_%'),  # pdf 行: 仅 instanceid
             t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%'))))  # xbrl 行
+        c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "document_pdf")
+                  .where(sa.or_(t_crawl_batch.c.TIME_ADD >= _T0,
+                                t_crawl_batch.c.SCOPE_JSON.in_(_TEST_SCOPES))))
+
+
+def test_pdf_backlog_order_desc(tmp_path, monkeypatch):
+    """order_desc=True 最新优先: 扫描 ORDER BY ID DESC, 同基金两条公告(UPLOAD_DATE
+    一旧一新)时新行(id 大)先下载 —— 申赎状态类公告(FC190系)按此补抓, 保证
+    limit 截断(部分下载)时每只基金的最新状态先入库, 状态不被旧公告覆盖。
+    哨兵码 ZZTEST06/ZZTEST07 隔离真站积压行(DESC 下真站最新行必排 fake 之前,
+    不过滤会误下载真站数据); fake id 990107/990108 沿哨兵段, fixture 收尾
+    _clean 同款条件兜底清理。"""
+    import funddm.collectors.document_pdf as dpdf
+    monkeypatch.setattr(dpdf, "_MIN_BYTES", 100)
+    engine = get_engine()
+    _clean(engine)
+    b_old = {**BULL, "UPLOAD_INFO_DETAIL_ID": 990107, "UPLOAD_INFO_ID": 990107,
+             "FUND_CODE": "110022", "REPORT_CODE": "ZZTEST06", "REPORT_NAME": "易方达旧申购公告",
+             "UPLOAD_DATE": "2025-11-20", "XBRL_INSTANCE_ID": None, "PDF_PATH": None}
+    b_new = {**BULL, "UPLOAD_INFO_DETAIL_ID": 990108, "UPLOAD_INFO_ID": 990108,
+             "FUND_CODE": "110022", "REPORT_CODE": "ZZTEST07", "REPORT_NAME": "易方达新申购公告",
+             "UPLOAD_DATE": "2025-12-05", "XBRL_INSTANCE_ID": None, "PDF_PATH": None}
+    with engine.begin() as c:
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([990107, 990108])))
+        insert_rows(c, t_bulletin, [b_old, b_new], ["PDF_PATH"])  # 先旧后新插入 → 新行 auto-ID 更大
+    fc = FakeClient(_tiny_pdf())
+    s = type("S", (), {"base_url": BASE})()
+    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10,
+                    report_codes=["ZZTEST06", "ZZTEST07"], order_desc=True)
+    assert r["done"] == 2 and r["status"] == "DONE"
+    # 首个下载请求即 id 更大的新行(990108) —— 最新优先
+    assert [call[1]["instanceid"] for call in fc.calls] == [990108, 990107]
+    with engine.begin() as c:  # 两行都正常回填, UPLOAD_DATE 各自原样保留
+        pmap = {x["udid"]: (x["p"], x["d"]) for x in c.execute(sa.text(
+            "SELECT UPLOAD_INFO_DETAIL_ID udid, PDF_PATH p, UPLOAD_DATE d FROM eid_bulletin "
+            "WHERE UPLOAD_INFO_DETAIL_ID IN (990107, 990108)")).mappings().all()}
+    assert pmap[990107][0] and "990107.pdf" in pmap[990107][0]
+    assert pmap[990108][0] and "990108.pdf" in pmap[990108][0]
+    assert pmap[990107][1].isoformat() == "2025-11-20" and pmap[990108][1].isoformat() == "2025-12-05"
+    # cleanup (conditional): fixture 收尾会再跑一遍同款 _clean, 此处先行自清
+    with engine.begin() as c:
+        c.execute(t_bulletin.delete().where(t_bulletin.c.UPLOAD_INFO_DETAIL_ID.in_([990107, 990108])))
+        c.execute(t_raw_fetch.delete().where(sa.or_(
+            t_raw_fetch.c.PARAM_JSON.like('%"instanceid": 88800_%'),
+            t_raw_fetch.c.PARAM_JSON.in_(["{\"instanceid\": 990107}", "{\"instanceid\": 990108}"]),
+            t_raw_fetch.c.PARAM_JSON.like('%"uploadInfoDetailId": 99900_%'))))
         c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "document_pdf")
                   .where(sa.or_(t_crawl_batch.c.TIME_ADD >= _T0,
                                 t_crawl_batch.c.SCOPE_JSON.in_(_TEST_SCOPES))))

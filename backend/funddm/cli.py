@@ -42,6 +42,9 @@ def main():
                     help="定向事件类公告代码, 如 FC130050 FC130060 FC100050 FC140010 FC200040")
     p4.add_argument("--fund-code", nargs="*", default=None,
                     help="定向基金代码(可多个), 如 110022 863001; 缺省不过滤")
+    p4.add_argument("--order-desc", action="store_true",
+                    help="最新优先(ID 降序)下载——申赎状态类公告(FC190系)定向补抓时保证"
+                         "limit 截断下每只基金的最新状态先入库")
     p5 = sub.add_parser("xbrl-backlog"); p5.add_argument("--limit", type=int, default=200)
     p6 = sub.add_parser("fund-info-backfill"); p6.add_argument("--limit", type=int, default=200)
     p7 = sub.add_parser("events-parse"); p7.add_argument("--lookback", type=int, default=3)
@@ -87,7 +90,8 @@ def main():
     elif args.cmd == "pdf-backlog":
         from funddm.collectors.document_pdf import pdf_backlog
         stats = pdf_backlog(engine, client, s.data_root, s, limit=args.limit,
-                            report_codes=args.report_code, fund_codes=args.fund_code)
+                            report_codes=args.report_code, fund_codes=args.fund_code,
+                            order_desc=args.order_desc)
     elif args.cmd == "xbrl-backlog":
         from funddm.collectors.xbrl_instance import xbrl_backlog
         stats = xbrl_backlog(engine, client, s.data_root, s, limit=args.limit)
