@@ -1,5 +1,5 @@
-"""SQLAlchemy Core 表定义(11 张 eid_* 镜像表 + 份额主档 + 经理人员/管理公司落地表,
-与 alembic 0001-0007 DDL 一一对应)。
+"""SQLAlchemy Core 表定义(11 张 eid_* 镜像表 + 份额主档 + 经理人员/管理公司落地表
++ 通用处理台账, 与 alembic 0001-0008 DDL 一一对应)。
 
 约定:
 - 列名用数据库大写原名;
@@ -264,5 +264,16 @@ t_mgmt_company = Table("eid_fund_mgmt_company", metadata,
     Column("LEGAL_REP", String(100)),
     Column("WEBSITE", String(200)),
     Column("ADDRESS", String(200)),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
+
+# ---------- 通用处理台账(防重复处理记录;扫描侧 LEFT JOIN 只排除 DONE, FAILED 下轮重试) ----------
+
+t_process_log = Table("eid_process_log", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("PROCESS_TYPE", String(32), nullable=False),
+    Column("TARGET_ID", String(64), nullable=False),
+    Column("STATUS", String(16), nullable=False),
+    Column("DETAIL", String(1000)),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
 )

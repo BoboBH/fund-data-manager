@@ -71,6 +71,15 @@ def main():
     p14.add_argument("--codes", nargs="+", required=True, help="基金代码清单, 如 110022 166025")
     p14.add_argument("--start", default="2025-06-01", help="窗口起点 YYYY-MM-DD(缺省 2025-06-01)")
     p14.add_argument("--end", default=None, help="窗口终点 YYYY-MM-DD(缺省今日)")
+    p15 = sub.add_parser("gaiyao-pipeline",
+                         help="市场全量概要解析pipeline(真站): 扫描eid_bulletin近N天FA010070/80公告"
+                              "(eid_process_log台账防重复, FAILED下轮重试)→逐份下载/复用PDF→"
+                              "解析→落地份额费率/经理/基准/投资文本→台账DONE; 损坏件FAILED后继续")
+    p15.add_argument("--days", type=int, default=7, help="回看天数(缺省7, 起点缺省 today-days)")
+    p15.add_argument("--limit", type=int, default=None, help="本次最多处理份数(最新优先, 分夜跑)")
+    p15.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
+    p15.add_argument("--fund-code", nargs="*", default=None,
+                     help="定向基金代码(可多个, 补数用); 缺省全市场")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -138,6 +147,11 @@ def main():
         from funddm.pipelines.fund_info import fund_info_pipeline
         stats = fund_info_pipeline(engine, client, store, s, codes=args.codes,
                                    start_date=args.start, end_date=args.end)
+    elif args.cmd == "gaiyao-pipeline":
+        from funddm.pipelines.gaiyao_market import gaiyao_market_pipeline
+        stats = gaiyao_market_pipeline(engine, client, store, s, days=args.days,
+                                       start_date=args.start, limit=args.limit,
+                                       fund_codes=args.fund_code)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码

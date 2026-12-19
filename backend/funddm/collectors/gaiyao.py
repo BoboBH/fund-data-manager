@@ -27,6 +27,9 @@
 批次经 get_or_create_batch('gaiyao') 簿记, 结束 finish_batch。返回
 {"status", "funds": 1, "classes": n, "pdfs": k, "error"}: 索引切片失败/毒 PDF
 为非致命信号(error 非空 status 仍 DONE), 主流程异常折叠为 FAILED。
+
+落地原语 apply_gaiyao_result(解析 dict → shareclass/fund_info ODKU)同时被
+市场全量概要 pipeline(funddm.pipelines.gaiyao_market)复用。
 """
 from __future__ import annotations
 
@@ -168,6 +171,21 @@ def _upsert_fund_info(conn, fund_code: str, doc: dict, fid: str | None) -> str:
     return "inserted"
 
 
+def apply_gaiyao_result(conn, parsed: dict, main_code: str | None = None,
+                        fid: str | None = None) -> dict:
+    """概要解析结果 → ODKU upsert(单基金流程/市场全量 pipeline 共用的落地原语):
+    shareclass 行按 CLASS_CODE(下属基金代码, 退 MAIN_CODE/main_code; 新份额自动
+    建行, 缺列 None 保护只补不洗, INCEPTION_DATE/CLASS_CODE 恒不触碰) +
+    fund_info 行按主份额 FUND_CODE=main_code(Manager/基准/投资文本/运作方式/
+    概要日, 非 None 才写; FOUND_DATE 仅 NULL 时以概要合同生效日回填;
+    无家族行且带 fid 时建骨架行)。fid=公告 FUND_ID(新份额/骨架行 EID_FUND_ID,
+    缺则合成 G<码>)。返回 {'class_code': 落地键或None, 'fund_updated': bool}。"""
+    ok = _upsert_shareclass(conn, parsed, fid, main_code)
+    class_code = (parsed["CLASS_CODE"] or parsed["MAIN_CODE"] or main_code) if ok else None
+    state = _upsert_fund_info(conn, main_code, parsed, fid) if main_code else "noop"
+    return {"class_code": class_code, "fund_updated": state != "noop"}
+
+
 def gaiyao_refresh(engine, client, store, settings, fund_code: str,
                    start_date: str = "2025-06-01", end_date: str | None = None) -> dict:
     """单基金概要全流程(索引→分组→下载→解析→落地), 返回 stats dict。"""
@@ -212,9 +230,11 @@ def gaiyao_refresh(engine, client, store, settings, fund_code: str,
         if docs:
             with engine.begin() as conn:
                 for key, r, doc in docs:
-                    # 主份额组(组键==fund_code)解析不出自身代码时回退基金主代码
-                    _upsert_shareclass(conn, doc, r["fid"],
-                                       fund_code if key == fund_code else None)
+                    # 主份额组(组键==fund_code)解析不出自身代码时回退基金主代码;
+                    # 份额类组 main_code 传 None → 家族行不触碰(见下方 family 兜底)
+                    apply_gaiyao_result(conn, doc,
+                                        fund_code if key == fund_code else None,
+                                        fid=r["fid"])
                 # 家族级字段取编制日期最新一份(并列保持下载序, 同族概要字段同值)
                 family = max(docs, key=lambda drd: (drd[2]["GAIYAO_DATE"] or "",))[2]
                 fid = next((r["fid"] for _, r, _ in docs if r["fid"]), None)
