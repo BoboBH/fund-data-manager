@@ -3,3 +3,4 @@ backend/**/__pycache__/
 data/
 logs/
 *.pyc
+export/
