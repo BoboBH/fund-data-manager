@@ -80,6 +80,17 @@ def main():
     p15.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
     p15.add_argument("--fund-code", nargs="*", default=None,
                      help="定向基金代码(可多个, 补数用); 缺省全市场")
+    p16 = sub.add_parser("dividend-pipeline",
+                         help="分红pipeline(真站): 扫描eid_bulletin近N天FC130050/FC130060分红公告"
+                              "(eid_process_log台账防重复, FAILED下轮重试)→逐份确保PDF已下载/复用→"
+                              "文本提取→事件解析→按公告先删后插eid_event_dividend→台账DONE; "
+                              "单份失败后继续")
+    p16.add_argument("--days", type=int, default=7, help="回看天数(缺省7, 起点缺省 today-days)")
+    p16.add_argument("--limit", type=int, default=None,
+                     help="扫描截断条数(UPLOAD_DATE DESC 最新优先, 分夜跑)")
+    p16.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
+    p16.add_argument("--report-code", nargs="*", default=None,
+                     help="公告代码(可多个), 如 FC130050 FC130060; 缺省 FC130050")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -152,6 +163,11 @@ def main():
         stats = gaiyao_market_pipeline(engine, client, store, s, days=args.days,
                                        start_date=args.start, limit=args.limit,
                                        fund_codes=args.fund_code)
+    elif args.cmd == "dividend-pipeline":
+        from funddm.pipelines.dividend import dividend_pipeline
+        stats = dividend_pipeline(engine, client, store, s, days=args.days,
+                                  start_date=args.start, limit=args.limit,
+                                  report_codes=args.report_code)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码
