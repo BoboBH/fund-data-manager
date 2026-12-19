@@ -42,11 +42,12 @@ class FakeClient:
     字典端点 → dict_payload;FB030030 首页 → affiche_q3(20行), 翻页(start>0) →
     服务端异常形状(total 仍 12999 但 aaData 空);fb_exact_total=True 时首页
     total=20(与行数一致 → 干净单页即止);其余类型码 → 空数据。
-    fund_filter 非空(如 '110022')模拟服务端按 fundCode 定向: 仅 aoData fundCode
-    ==该值的 FB030030 请求回数据(aaData 行 fundCode 改写为该值, total=行数 →
-    干净单页), fundCode 不符一律空页 — 过滤值未随请求发出即 0 行, 反向证明
-    参数确实携带。calls 记完整 URL, reports 逐次记 reportType(字典调用记 None),
-    fundcodes 逐次记 aoData fundCode(字典调用不记)。"""
+    fund_filter 非空(哨兵码如 'ZZTF01')模拟服务端按 fundCode 定向: 仅 aoData
+    fundCode==该值的 FB030030 请求回数据 — 回的是全合成哨兵行(FUND_CODE=该哨兵,
+    REPORT_CODE=ZZTEST06, 主键 990101+, 名称带 ZZTF, idStr=None), 不改写真站行
+    主键/名称 → ODKU 不触碰真站既有行;fundCode 不符一律空页 — 过滤值未随请求
+    发出即 0 行, 反向证明参数确实携带。calls 记完整 URL, reports 逐次记
+    reportType(字典调用记 None), fundcodes 逐次记 aoData fundCode(字典不记)。"""
 
     def __init__(self, fb_exact_total=False, dict_payload=DICT, fund_filter=None):
         self.calls = []
@@ -70,8 +71,16 @@ class FakeClient:
             if ('"FB030030"' in params["aoData"]
                     and (self._fund is None or fcv == self._fund)):
                 if start == 0:
-                    if self._fund is not None:  # 定向命中: 改写 fundCode 的合成行, 干净单页
-                        rows = [dict(r, fundCode=self._fund) for r in Q3["aaData"]]
+                    if self._fund is not None:  # 定向命中: 全合成哨兵行, 干净单页
+                        rows = [{"uploadInfoDetailId": 990101 + i, "uploadInfoId": 880101 + i,
+                                 "idStr": None, "fundId": None, "fundCode": self._fund,
+                                 "fundShortName": "ZZTF测试基金", "organName": "ZZTF测试机构",
+                                 "reportCode": "ZZTEST06", "reportName": "ZZTF01定向测试公告",
+                                 "reportDespNew": "定向测试", "reportDesp": "定向测试",
+                                 "reportYear": "2025", "uploadDate": "2025-10-30",
+                                 "reportSendDate": "2025-10-30", "tableName": "PDF",
+                                 "correctionsNum": 0}
+                                for i, _ in enumerate(Q3["aaData"])]
                         body = {"iTotalDisplayRecords": len(rows), "aaData": rows}
                     else:
                         body = ({"iTotalDisplayRecords": len(Q3["aaData"]), "aaData": Q3["aaData"]}
@@ -205,31 +214,55 @@ def test_empty_dict_codes_fails_fast(tmp_path):
 
 
 def test_bulletin_fund_code_filter(tmp_path):
-    """fund_code 定向(按基金处理): build_ao 携带 fundCode=110022(fake 仅在
+    """fund_code 定向(按基金处理): build_ao 携带 fundCode=ZZTF01(fake 仅在
     fundCode 相符时回数据 → stats["rows"]==20 反向证明参数确实随请求发出);
-    合成行(FUND_CODE 110022)落 eid_bulletin; SCOPE_JSON 带 "fund": "110022"
-    (与全量批次簿记互不复用); relkey 前缀基金码 → RAW_PATH unique 不覆盖全量页。
-    单码单页 exact total → 1 次请求干净终止, 无异常页。"""
+    全合成哨兵行(FUND_CODE=ZZTF01, REPORT_CODE=ZZTEST06, 主键 990101+)落
+    eid_bulletin; SCOPE_JSON 带 "fund": "ZZTF01"(与全量批次簿记互不复用);
+    relkey 前缀基金码 → RAW_PATH unique 不覆盖全量页。
+    单码单页 exact total → 1 次请求干净终止, 无异常页。
+    隔离纪律: 哨兵码 ZZTF01/ZZTEST06 + 9901xx 主键均非真站值, 测毕按哨兵条件
+    自清(bulletin 按 REPORT_CODE, batch/catalog 按采集器 batch_id)并断言 0 残留
+    — 真站库不留定向批次簿记或伪归属行(110022 之类真码一律不用)。"""
     engine = get_engine()
     _clean(engine)
-    fc = FakeClient(fund_filter="110022")
+    fc = FakeClient(fund_filter="ZZTF01")
     col = BulletinIndexCollector(client=fc, store=RawStore(str(tmp_path)), engine=engine,
                                  settings=S, start_date="2025-10-01", end_date="2025-10-31",
-                                 codes=["FB030030"], fund_code="110022")
+                                 codes=["FB030030"], fund_code="ZZTF01")
     stats = col.run()
-    assert stats["status"] == "DONE"
-    assert stats["requests"] == 1 and stats["rows"] == 20  # 单页即止: fundCode 不符回空页
-    assert fc.fundcodes == ["110022"]  # aoData 参数携带 fundCode=110022
-    with engine.begin() as c:
-        n = c.execute(sa.text(
-            "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='FB030030' "
-            "AND FUND_CODE='110022'")).scalar()
-        scope = c.execute(sa.text(
-            "SELECT SCOPE_JSON FROM eid_crawl_batch "
-            "WHERE DOMAIN='bulletin_index'")).scalar()
-        cat = c.execute(sa.text(
-            "SELECT RAW_PATH FROM eid_raw_fetch_catalog "
-            "WHERE DOMAIN='bulletin_index' ORDER BY ID LIMIT 1")).scalar()
-    assert n == 20  # 合成行落库, FUND_CODE 随行保留
-    assert json.loads(scope)["fund"] == "110022"  # scope 带基金 → 批次不与全量互撞
-    assert "bulletin_index/110022/FB030030/2025-10-31/p000000.json" in cat  # relkey 带基金
+    batch_id = col.batch_id  # 本测批次: 清理与断言都锚定它, 不按 DOMAIN 扫真站簿记
+    try:
+        assert stats["status"] == "DONE"
+        assert stats["requests"] == 1 and stats["rows"] == 20  # 单页即止: fundCode 不符回空页
+        assert fc.fundcodes == ["ZZTF01"]  # aoData 参数携带 fundCode=ZZTF01
+        assert batch_id  # 批次已建(端点退避早退时才为 None, 此处必建)
+        with engine.begin() as c:
+            n = c.execute(sa.text(
+                "SELECT COUNT(*) FROM eid_bulletin WHERE REPORT_CODE='ZZTEST06' "
+                "AND FUND_CODE='ZZTF01'")).scalar()
+            scope = c.execute(sa.text(
+                "SELECT SCOPE_JSON FROM eid_crawl_batch WHERE BATCH_ID=:b"),
+                {"b": batch_id}).scalar()
+            cat = c.execute(sa.text(
+                "SELECT RAW_PATH FROM eid_raw_fetch_catalog WHERE BATCH_ID=:b "
+                "ORDER BY ID LIMIT 1"), {"b": batch_id}).scalar()
+        assert n == 20  # 合成哨兵行落库, FUND_CODE 随行保留
+        assert json.loads(scope)["fund"] == "ZZTF01"  # scope 带基金 → 批次不与全量互撞
+        assert "bulletin_index/ZZTF01/FB030030/2025-10-31/p000000.json" in cat  # relkey 带基金
+    finally:
+        # 条件自清(仅哨兵行, 不触碰真站历史簿记) + 0 残留断言
+        with engine.begin() as c:
+            c.execute(t_bulletin.delete().where(t_bulletin.c.REPORT_CODE == "ZZTEST06"))
+            if batch_id:
+                c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.BATCH_ID == batch_id))
+                c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.BATCH_ID == batch_id))
+        with engine.begin() as c:
+            assert c.execute(sa.text("SELECT COUNT(*) FROM eid_bulletin "
+                                     "WHERE REPORT_CODE='ZZTEST06'")).scalar() == 0
+            assert c.execute(sa.text("SELECT COUNT(*) FROM eid_bulletin "
+                                     "WHERE FUND_CODE='ZZTF01'")).scalar() == 0
+            if batch_id:
+                assert c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
+                                         "WHERE BATCH_ID=:b"), {"b": batch_id}).scalar() == 0
+                assert c.execute(sa.text("SELECT COUNT(*) FROM eid_crawl_batch "
+                                         "WHERE BATCH_ID=:b"), {"b": batch_id}).scalar() == 0
