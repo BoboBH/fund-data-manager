@@ -1,13 +1,14 @@
 """gaiyao_refresh 流程测试: fake client 全链路(索引→分组→下载→解析→落地), dev MySQL。
 
 链路: BulletinIndexCollector 逐月×双码索引(fake 仅在 reportType∈{FA010070,FA010080}
-且 aoData fundCode=='ZZGF01' 时回 3 行合成概要公告 —— 反向证明 fund_code 随请求发出)
-→ 按标题括注分组每类取最新(D 类两份取 06-01 那份, 陈旧 05-01 那份不下载)
-→ instance_show_pdf_id.do 单参数下载 fake PDF(fitz 现制, 含概要标准标签文本)
-→ parse_gaiyao → shareclass/fund_info ODKU 落地。
+且 aoData fundCode=='ZZGF01' 时回 4 行合成概要公告 —— 反向证明 fund_code 随请求发出)
+→ 按标题括注分组每类取最新(D 类两份取 06-01 那份, 陈旧 05-01 那份不下载;
+标题无括注的主份额概要归组键 fund_code) → instance_show_pdf_id.do 单参数下载
+fake PDF(fitz 现制, 含概要标准标签文本) → parse_gaiyao → shareclass/fund_info
+ODKU 落地。
 
 哨兵与清理纪律: 基金族 ZZGF01(FUND_ID='ZZFID01'), 公告 UPLOAD_INFO_DETAIL_ID
-999410~999412 / UPLOAD_INFO_ID 999510~999512, 份额码 990101/990102/990103
+999410~999413 / UPLOAD_INFO_ID 999510~999513, 份额码 990100/990101/990102/990103
 (库中先验不存在, 测试内断言), 前后按上述键条件 DELETE, 批次/目录按
 SCOPE_JSON LIKE '%ZZGF01%' 定位 BATCH_ID 删除并断言 0 残留; RAW 落盘在
 tmp_path, 不触碰仓库与真站数据。
@@ -29,10 +30,10 @@ from funddm.eid.endpoints import ENDPOINTS
 from funddm.raw_store import RawStore
 
 FC, FID = "ZZGF01", "ZZFID01"
-C_D, C_E, C_Z = "990101", "990102", "990103"      # D/E 类哨兵码 + 无文档守护行
-UDIDS = [999410, 999411, 999412]
-UIDS = [999510, 999511, 999512]
-CODES = [C_D, C_E, C_Z]
+C_M, C_D, C_E, C_Z = "990100", "990101", "990102", "990103"  # 主份额/D/E 哨兵码 + 守护行
+UDIDS = [999410, 999411, 999412, 999413]
+UIDS = [999510, 999511, 999512, 999513]
+CODES = [C_M, C_D, C_E, C_Z]
 BASE = "https://eid.csrc.gov.cn"
 
 
@@ -55,6 +56,14 @@ ROWS = [
     _brow(999410, 999510, "ZZGF测试D", "2026-05-01"),  # D 类陈旧一份 → 不下载
     _brow(999411, 999511, "ZZGF测试D", "2026-06-01"),  # D 类最新一份 → 下载
     _brow(999412, 999512, "ZZGF测试E", "2026-04-01"),  # E 类唯一一份 → 下载
+    # 主份额概要: 标题无（X）类后缀 → 归组键 fund_code(主份额), 单独下载落地
+    {"uploadInfoDetailId": 999413, "uploadInfoId": 999513, "idStr": None,
+     "fundId": FID, "fundCode": FC, "fundShortName": "ZZGF测试基金",
+     "organName": "ZZGF测试机构", "reportCode": "FA010080",
+     "reportName": "ZZGF测试基金基金产品资料概要更新",
+     "reportDespNew": None, "reportDesp": None, "reportYear": "2026",
+     "uploadDate": "2026-07-01", "reportSendDate": "2026-07-01",
+     "tableName": "PDF", "correctionsNum": 0},
 ]
 
 
@@ -85,6 +94,7 @@ def _gaiyao_text(cls: str, code: str, manager: str, cdate: str,
 
 
 _PDF_TEXT = {
+    999513: _gaiyao_text("ZZGF测试基金", C_M, "张三", "2026年7月1日", False, True),
     999511: _gaiyao_text("ZZGF测试基金D", C_D, "张三", "2026年6月20日", True, True),
     999512: _gaiyao_text("ZZGF测试基金E", C_E, "李四", "2026年4月10日", False, False),
 }
@@ -215,14 +225,14 @@ def test_gaiyao_refresh_flow(clean_db, tmp_path, monkeypatch):
     stats = gaiyao_refresh(engine, fc, store, S, fund_code=FC,
                            start_date="2026-04-01", end_date="2026-06-30")
 
-    # 1) stats: 4~6 月 3 切片×2 码=6 次索引请求; 2 类各取最新 → 2 份 PDF
-    assert stats == {"status": "DONE", "funds": 1, "classes": 2, "pdfs": 2,
+    # 1) stats: 4~6 月 3 切片×2 码=6 次索引请求; 3 类(含无后缀主份额)各取最新 → 3 份 PDF
+    assert stats == {"status": "DONE", "funds": 1, "classes": 3, "pdfs": 3,
                      "error": None}
     assert len(fc.search_fundcodes) == 6 and set(fc.search_fundcodes) == {FC}
-    assert sorted(fc.pdf_calls) == [999511, 999512]  # 陈旧 D(999510) 不下载
+    assert sorted(fc.pdf_calls) == [999511, 999512, 999513]  # 陈旧 D(999510) 不下载
 
     # 2) RAW + 目录 + 公告回填(目录/批次锚定哨兵批次号, 真站 gaiyao 行不受干扰)
-    for uid in (999511, 999512):
+    for uid in (999511, 999512, 999513):
         assert (tmp_path / "gaiyao" / FC / f"{uid}.pdf").exists()
     with engine.begin() as c:
         batch_id = c.execute(sa.text("SELECT BATCH_ID FROM eid_crawl_batch "
@@ -237,20 +247,29 @@ def test_gaiyao_refresh_flow(clean_db, tmp_path, monkeypatch):
             sa.bindparam("i", expanding=True)), {"i": UDIDS})}
         batch = c.execute(sa.text("SELECT STATUS FROM eid_crawl_batch "
                                   "WHERE BATCH_ID=:b"), {"b": batch_id}).mappings().one()
-    assert [r["DATA_DATE"].isoformat() for r in cat] == ["2026-04-01", "2026-06-01"]
+    assert [r["DATA_DATE"].isoformat() for r in cat] == ["2026-04-01", "2026-06-01",
+                                                         "2026-07-01"]
     assert [r["RAW_PATH"] for r in cat] == [f"gaiyao/{FC}/999512.pdf",
-                                            f"gaiyao/{FC}/999511.pdf"]
-    assert all(str(uid) in r["PARAM_JSON"] for r, uid in zip(cat, (999512, 999511)))
+                                            f"gaiyao/{FC}/999511.pdf",
+                                            f"gaiyao/{FC}/999513.pdf"]
+    assert all(str(uid) in r["PARAM_JSON"]
+               for r, uid in zip(cat, (999512, 999511, 999513)))
     assert paths[999411] == f"gaiyao/{FC}/999511.pdf"      # 最新 D 已回填
     assert paths[999412] == f"gaiyao/{FC}/999512.pdf"
+    assert paths[999413] == f"gaiyao/{FC}/999513.pdf"      # 主份额概要已回填
     assert paths[999410] is None                            # 陈旧 D 不动
     assert batch["STATUS"] == "DONE"
 
-    # 3) shareclass: D 类只补不洗(既有 CLASS_CODE/INCEPTION_DATE 恒不动), E 类新建
+    # 3) shareclass: D 类只补不洗(既有 CLASS_CODE/INCEPTION_DATE 恒不动), E/主份额新建
     with engine.begin() as c:
         rows = {r["CODE"]: r for r in c.execute(t_shareclass.select().where(
             t_shareclass.c.CODE.in_(CODES))).mappings().all()}
-    d, e, z = rows[C_D], rows[C_E], rows[C_Z]
+    m, d, e, z = rows[C_M], rows[C_D], rows[C_E], rows[C_Z]
+    assert (m["NAME"], m["SHARE_SEQ"]) == ("ZZGF测试基金", None)  # 主份额无类后缀
+    assert float(m["MGMT_FEE_RATE"]) == 0.50 and float(m["CUSTODY_FEE_RATE"]) == 0.10
+    assert m["SALES_FEE_RATE"] is None                      # 主份额概要无销售服务费行
+    assert m["CLASS_CODE"] == "-" and m["INCEPTION_DATE"] is None
+    assert m["EID_FUND_ID"] == FID
     assert (d["NAME"], d["SHARE_SEQ"]) == ("ZZGF测试基金D", "D")
     assert float(d["MGMT_FEE_RATE"]) == 0.50 and float(d["CUSTODY_FEE_RATE"]) == 0.10
     assert float(d["SALES_FEE_RATE"]) == 0.20
@@ -275,7 +294,7 @@ def test_gaiyao_refresh_flow(clean_db, tmp_path, monkeypatch):
     assert info["OPERATION_MODE"] == "普通开放式"
     assert info["OPEN_FREQ"] == "每个开放日"
     assert info["CURRENCY"] == "人民币"
-    assert info["GAIYAO_DATE"] == dt.date(2026, 6, 20)
+    assert info["GAIYAO_DATE"] == dt.date(2026, 7, 1)  # 主份额概要编制日期最新 → 家族字段取它
     assert info["FOUND_DATE"] == dt.date(2015, 1, 30)       # 已有成立日不覆盖
 
 
@@ -290,7 +309,7 @@ def test_gaiyao_refresh_rerun_idempotent(clean_db, tmp_path, monkeypatch):
                           start_date="2026-04-01", end_date="2026-06-30")["status"] == "DONE"
     stats = gaiyao_refresh(engine, fc, store, S, fund_code=FC,
                            start_date="2026-04-01", end_date="2026-06-30")
-    assert stats == {"status": "DONE", "funds": 1, "classes": 2, "pdfs": 2, "error": None}
+    assert stats == {"status": "DONE", "funds": 1, "classes": 3, "pdfs": 3, "error": None}
     with engine.begin() as c:
         n_cat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog r "
                                   "JOIN eid_crawl_batch b USING (BATCH_ID) "
@@ -301,5 +320,5 @@ def test_gaiyao_refresh_rerun_idempotent(clean_db, tmp_path, monkeypatch):
                           {"pat": f"%{FC}%"}).scalar()
         n_row = c.execute(sa.text("SELECT COUNT(*) FROM eid_fund_shareclass_info "
                                   "WHERE CODE IN :cs").bindparams(
-            sa.bindparam("cs", expanding=True)), {"cs": [C_D, C_E]}).scalar()
-    assert (n_cat, n_bat, n_row) == (2, 4, 2)  # 目录 2 行不翻倍; 批次 4=3索引切片+1概要域
+            sa.bindparam("cs", expanding=True)), {"cs": [C_M, C_D, C_E]}).scalar()
+    assert (n_cat, n_bat, n_row) == (3, 4, 3)  # 目录 3 行不翻倍; 批次 4=3索引切片+1概要域

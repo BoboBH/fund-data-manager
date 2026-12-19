@@ -7,7 +7,8 @@
    单窗口行数跨度上限; 公告行 ODKU 幂等入 eid_bulletin(重跑不重复)。
 2. 分组: 按 REPORT_NAME 括注(全/半角, 如 "（易方达信用债债券T）"/"(A类份额)")
    识别份额类, 每类保留 UPLOAD_DATE 最大(并列取 UPLOAD_INFO_DETAIL_ID 最大)的
-   最新一份概要。
+   最新一份概要; 标题无括注 = 主份额概要, 归组键 fund_code(份额身份由解析期的
+   下属基金代码/基金代码自证, 主份额概要两者同为主代码)。
 3. 下载: instance_show_pdf_id.do?instanceid=UPLOAD_INFO_ID(单参数, 实证带
    uploadInfoDetailId 反被 404)→ 三重校验(魔数/体积/fitz 可开, 失败重下 1 次)
    → RawStore 存 gaiyao/<基金码>/<uid>.pdf + eid_raw_fetch_catalog 登记
@@ -92,7 +93,11 @@ def _index(engine, client, store, settings, fund_code: str,
 
 
 def _class_latest(engine, fund_code: str) -> dict[str, dict]:
-    """eid_bulletin 概要行按标题括注分组, 每类取最新一份(UPLOAD_DATE, UDID 双键)。"""
+    """eid_bulletin 概要行按标题括注分组, 每类取最新一份(UPLOAD_DATE, UDID 双键)。
+
+    无括注的标题(主份额概要, 如 "…证券投资基金基金产品资料概要更新")归组键
+    = fund_code(主份额)——份额身份由解析期的 下属基金代码/基金代码 自证, 主份额
+    概要两者同为基金主代码。"""
     with engine.connect() as conn:
         rows = conn.execute(sa.text(
             "SELECT UPLOAD_INFO_DETAIL_ID udid, UPLOAD_INFO_ID uid, FUND_ID fid, "
@@ -103,7 +108,7 @@ def _class_latest(engine, fund_code: str) -> dict[str, dict]:
     latest: dict[str, dict] = {}
     for r in rows:
         m = _CLASS_LABEL.search(r["rname"] or "")
-        key = m.group(1) if m else ""
+        key = m.group(1) if m else fund_code  # 无类后缀 = 主份额概要
         prev = latest.get(key)
         if prev is None or (r["udate"], r["udid"]) > (prev["udate"], prev["udid"]):
             latest[key] = dict(r)
@@ -115,10 +120,12 @@ def _pdf_text(content: bytes) -> str:
         return "\n".join(page.get_text() for page in doc)
 
 
-def _upsert_shareclass(conn, doc: dict, fid: str | None) -> bool:
-    """单份额 ODKU: CODE=下属基金代码(缺则主代码), update_cols 逐行动态取非 None
-    (只补不洗); INCEPTION_DATE/CLASS_CODE 恒不触碰。无可落字段返回 False。"""
-    code = doc["CLASS_CODE"] or doc["MAIN_CODE"]
+def _upsert_shareclass(conn, doc: dict, fid: str | None,
+                       main_code: str | None = None) -> bool:
+    """单份额 ODKU: CODE=下属基金代码(缺则主代码, 主份额概要再退 fund_code),
+    update_cols 逐行动态取非 None(只补不洗); INCEPTION_DATE/CLASS_CODE 恒不触碰。
+    无可落代码返回 False。"""
+    code = doc["CLASS_CODE"] or doc["MAIN_CODE"] or main_code
     name = doc["CLASS_NAME"] or doc["MAIN_NAME"]
     if not code:
         return False  # 空文本/扫描件/解析不出代码: 无主键可落, 不造骨架行
@@ -176,7 +183,7 @@ def gaiyao_refresh(engine, client, store, settings, fund_code: str,
             batch = get_or_create_batch(conn, "gaiyao", {"fund": fund_code,
                                                          "start": start_date, "end": end_date})
         batch_id = batch["BATCH_ID"]
-        docs: list[tuple[dict, dict]] = []  # (bulletin row, parsed doc)
+        docs: list[tuple[str, dict, dict]] = []  # (group key, bulletin row, parsed doc)
         url = settings.base_url + ENDPOINTS["pdf"]
         for key, r in sorted(latest.items()):
             params = {"instanceid": r["uid"]}
@@ -199,16 +206,18 @@ def gaiyao_refresh(engine, client, store, settings, fund_code: str,
                 c.execute(sa.text("UPDATE eid_bulletin SET PDF_PATH=:p "
                                   "WHERE UPLOAD_INFO_DETAIL_ID=:u"),
                           {"p": stored.rel_path, "u": r["udid"]})
-            docs.append((r, parse_gaiyao(_pdf_text(res.content))))
+            docs.append((key, r, parse_gaiyao(_pdf_text(res.content))))
             stats["pdfs"] += 1
         stats["error"] = ("; ".join(notes)[:1000]) or None  # 毒 PDF 台账并入运维信号
         if docs:
             with engine.begin() as conn:
-                for r, doc in docs:
-                    _upsert_shareclass(conn, doc, r["fid"])
+                for key, r, doc in docs:
+                    # 主份额组(组键==fund_code)解析不出自身代码时回退基金主代码
+                    _upsert_shareclass(conn, doc, r["fid"],
+                                       fund_code if key == fund_code else None)
                 # 家族级字段取编制日期最新一份(并列保持下载序, 同族概要字段同值)
-                family = max(docs, key=lambda rd: (rd[1]["GAIYAO_DATE"] or "",))[1]
-                fid = next((r["fid"] for r, _ in docs if r["fid"]), None)
+                family = max(docs, key=lambda drd: (drd[2]["GAIYAO_DATE"] or "",))[2]
+                fid = next((r["fid"] for _, r, _ in docs if r["fid"]), None)
                 info_state = _upsert_fund_info(conn, fund_code, family, fid)
                 log.info("gaiyao fund_info %s: %s", fund_code, info_state)
                 update_batch_cursor(conn, batch_id, None,
