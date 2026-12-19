@@ -1,5 +1,5 @@
 """SQLAlchemy Core 表定义(11 张 eid_* 镜像表 + 份额主档 + 经理人员/管理公司落地表,
-与 alembic 0001-0005 DDL 一一对应)。
+与 alembic 0001-0007 DDL 一一对应)。
 
 约定:
 - 列名用数据库大写原名;
@@ -96,6 +96,18 @@ t_fund_info = Table("eid_fund_info", metadata,
     Column("MANAGER_NAME", String(256)),
     Column("INFO_STATUS", String(16), nullable=False),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+    # 概要富化列(0007 ALTER 追加, 物理列序在 TIMESTAMP 审计列之后; gaiyao-refresh 刷新):
+    # 基金产品资料概要(FA010070/FA010080)标准化解析原样落地, GAIYAO_DATE=编制日期
+    # (字段新鲜度)。
+    Column("OPERATION_MODE", String(30)),
+    Column("OPEN_FREQ", String(30)),
+    Column("CURRENCY", String(3)),
+    Column("BENCHMARK", String(500)),
+    Column("INVESTMENT_OBJECTIVE", String(2000)),
+    Column("INVESTMENT_SCOPE", String(2000)),
+    Column("INVESTMENT_STRATEGY", String(2000)),
+    Column("RISK_PROFILE", String(500)),
+    Column("GAIYAO_DATE", Date),
 )
 
 t_fund_nav = Table("eid_fund_nav", metadata,
