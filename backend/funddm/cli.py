@@ -78,6 +78,7 @@ def main():
     p15.add_argument("--days", type=int, default=7, help="回看天数(缺省7, 起点缺省 today-days)")
     p15.add_argument("--limit", type=int, default=None, help="本次最多处理份数(最新优先, 分夜跑)")
     p15.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
+    p15.add_argument("--end", default=None, help="显式窗口终点 YYYY-MM-DD(月度切片用; 缺省今日)")
     p15.add_argument("--fund-code", nargs="*", default=None,
                      help="定向基金代码(可多个, 补数用); 缺省全市场")
     p16 = sub.add_parser("dividend-pipeline",
@@ -89,6 +90,7 @@ def main():
     p16.add_argument("--limit", type=int, default=None,
                      help="扫描截断条数(UPLOAD_DATE DESC 最新优先, 分夜跑)")
     p16.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
+    p16.add_argument("--end", default=None, help="显式窗口终点 YYYY-MM-DD(月度切片用; 缺省今日)")
     p16.add_argument("--report-code", nargs="*", default=None,
                      help="公告代码(可多个), 如 FC130050 FC130060; 缺省 FC130050")
     p17 = sub.add_parser("manager-change-pipeline",
@@ -112,6 +114,7 @@ def main():
     p18.add_argument("--limit", type=int, default=None,
                      help="本次最多处理份数(最新优先, 分夜跑; 不下推SQL, DONE行不占名额)")
     p18.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
+    p18.add_argument("--end", default=None, help="显式窗口终点 YYYY-MM-DD(月度切片用; 缺省今日)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -182,13 +185,13 @@ def main():
     elif args.cmd == "gaiyao-pipeline":
         from funddm.pipelines.gaiyao_market import gaiyao_market_pipeline
         stats = gaiyao_market_pipeline(engine, client, store, s, days=args.days,
-                                       start_date=args.start, limit=args.limit,
-                                       fund_codes=args.fund_code)
+                                       start_date=args.start, end_date=args.end,
+                                       limit=args.limit, fund_codes=args.fund_code)
     elif args.cmd == "dividend-pipeline":
         from funddm.pipelines.dividend import dividend_pipeline
         stats = dividend_pipeline(engine, client, store, s, days=args.days,
-                                  start_date=args.start, limit=args.limit,
-                                  report_codes=args.report_code)
+                                  start_date=args.start, end_date=args.end,
+                                  limit=args.limit, report_codes=args.report_code)
     elif args.cmd == "manager-change-pipeline":
         from funddm.pipelines.manager_change import manager_change_pipeline
         stats = manager_change_pipeline(engine, client, store, s, days=args.days,
@@ -196,7 +199,7 @@ def main():
     elif args.cmd == "subs-pipeline":
         from funddm.pipelines.subs import subs_pipeline
         stats = subs_pipeline(engine, client, store, s, days=args.days,
-                              start_date=args.start, limit=args.limit)
+                              start_date=args.start, end_date=args.end, limit=args.limit)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码

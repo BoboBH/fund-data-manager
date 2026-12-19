@@ -62,9 +62,9 @@ class GaiyaoPipeline(DocumentPipeline):
 
     def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
         # limit 不下推 SQL: 旧版口径 announcements/skipped_done 记窗口全量,
-        # limit 只截断待处理清单(基类做)。
-        return self._scan_bulletins(GAIYAO_CODES, start_date, require_uid=True,
-                                    fund_codes=self.fund_codes)
+        # limit 只截断待处理清单(基类做); end_date 透传上界收口窗口。
+        return self._scan_bulletins(GAIYAO_CODES, start_date, end_date,
+                                    require_uid=True, fund_codes=self.fund_codes)
 
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
         # 与旧版 get_or_create_batch scope 逐键一致(同参重跑复用同批次行)
@@ -90,13 +90,16 @@ class GaiyaoPipeline(DocumentPipeline):
 
 
 def gaiyao_market_pipeline(engine, client, store, settings, days: int = 7,
-                           start_date: str | None = None, limit: int | None = None,
+                           start_date: str | None = None,
+                           end_date: str | None = None, limit: int | None = None,
                            fund_codes: list[str] | None = None) -> dict:
-    """市场全量概要解析(兼容薄封装): 扫描近 N 天概要公告(台账防重复)→逐份
-    下载/复用 PDF→解析→落地→台账。start_date 缺省 today-days 回推; limit 截断
-    待处理清单(最新优先, 分夜跑); fund_codes 定向基金码(补数/测试, 缺省全
-    市场)。单份失败记 FAILED 台账 + failed 清单后继续, 不中止整批。"""
+    """市场全量概要解析(兼容薄封装): 扫描近 N 天(或显式 start~end 窗口)概要
+    公告(台账防重复)→逐份下载/复用 PDF→解析→落地→台账。start_date 缺省
+    today-days 回推, end_date 缺省今日; limit 截断待处理清单(最新优先, 分夜跑);
+    fund_codes 定向基金码(补数/测试, 缺省全市场)。单份失败记 FAILED 台账 +
+    failed 清单后继续, 不中止整批。"""
     start = start_date or (dt.date.today() - dt.timedelta(days=days)).isoformat()
     pipe = GaiyaoPipeline(engine, client, store, settings,
                           fund_codes=fund_codes, days=days)
-    return pipe.run(start, dt.date.today().isoformat(), limit=limit, order_desc=True)
+    return pipe.run(start, end_date or dt.date.today().isoformat(),
+                    limit=limit, order_desc=True)

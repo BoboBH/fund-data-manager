@@ -27,8 +27,10 @@ subs_rules.derive_action(标题+正文状态规则, 与 shareclass-enrich 共用
 
 隔离纪律: pipeline 以 fund_codes=哨兵码 定向扫描(FC190 全市场 2026 约 1.1 万行
 且尚无 subs_parse 台账 —— 若全市场扫描, 重跑轮会把真站行送进处理集触发真站
-下载); 哨兵公告 UPLOAD_DATE 一律置未来(今日+365d)恒排最前, limit 恰取哨兵
-行数 → announcements 精确断言 ==3。哨兵与清理纪律: FUND_CODE='ZZSB01'~
+下载); 哨兵公告 UPLOAD_DATE 一律置未来(今日+365d)恒排最前, 且 pipeline 调用
+一律用显式窗口 SD_WIN~ED_WIN(今日+364~+370)恰覆盖哨兵邻域 —— 扫描上下界双
+收口, 真站行(<=今日)不进窗; limit 恰取哨兵行数 → announcements 精确断言 ==3。
+哨兵与清理纪律: FUND_CODE='ZZSB01'~
 'ZZSB03', ANNOUNCE_DETAIL_ID 999301~999304 / UPLOAD_INFO_ID 999401~999404,
 前后条件 DELETE(公告/落地表/台账/批次) + 收尾 0 残留断言; RAW 落盘 tmp_path,
 FakeClient 不发真站请求(任何调用即失败)。
@@ -58,6 +60,9 @@ PTYPE = "subs_parse"
 BATCH_DOM = "subs_pipeline"
 BASE = "https://eid.csrc.gov.cn"
 UDATE = dt.date.today() + dt.timedelta(days=365)  # 未来日期: 哨兵恒排扫描最前
+# 显式窗口(今日+364~+370)恰覆盖哨兵邻域: 扫描上下界双收口, 真站行(<=今日)不进窗
+SD_WIN = (UDATE - dt.timedelta(days=1)).isoformat()
+ED_WIN = (UDATE + dt.timedelta(days=5)).isoformat()
 START = "2000-01-01"
 
 # 真实库行锚(标题于 2026-12-19 观察 pin 死)
@@ -317,8 +322,8 @@ def test_flow_landing_ledger_rerun(clean_db, tmp_path):
                       "CONFIDENCE": "LOW", "PARSE_NOTE": "stale"}],
                     ["REPORT_CODE", "ACTION_TYPE", "CONFIDENCE", "PARSE_NOTE"])
 
-    stats = subs_pipeline(engine, FakeClient(), store, S, days=7, limit=3,
-                          fund_codes=CODES)
+    stats = subs_pipeline(engine, FakeClient(), store, S, start_date=SD_WIN,
+                          end_date=ED_WIN, limit=3, fund_codes=CODES)
 
     assert stats["status"] == "DONE" and stats["failed"] == []
     assert stats["announcements"] == 3              # fund_codes 定向: 恰哨兵行
@@ -351,8 +356,8 @@ def test_flow_landing_ledger_rerun(clean_db, tmp_path):
     assert led["999303"]["STATUS"] == "DONE" and led["999303"]["DETAIL"].startswith("noevent")
 
     # 重跑: 台账防重复, 全 skipped, 落地行数不翻倍(ODKU 幂等)
-    stats2 = subs_pipeline(engine, FakeClient(), store, S, days=7, limit=3,
-                           fund_codes=CODES)
+    stats2 = subs_pipeline(engine, FakeClient(), store, S, start_date=SD_WIN,
+                           end_date=ED_WIN, limit=3, fund_codes=CODES)
     assert stats2["announcements"] == 3 and stats2["skipped_done"] == 3
     assert stats2["processed"] == 0 and stats2["events"] == 0 and stats2["failed"] == []
     with engine.begin() as c:
@@ -369,7 +374,7 @@ def test_stats_shape_and_budget_stop(clean_db, tmp_path):
     _seed_sentinels(engine, store)
 
     pipe = SubsPipeline(engine, FakeClient(), store, S, fund_codes=CODES)
-    stats = pipe.run(START, dt.date.today().isoformat(), limit=3,
+    stats = pipe.run(START, ED_WIN, limit=3,
                      order_desc=True, budget_min=0)
 
     assert stats["status"] == "DONE" and stats["budget_stop"] is True
@@ -382,7 +387,8 @@ def test_stats_shape_and_budget_stop(clean_db, tmp_path):
                                  "WHERE ANNOUNCE_DETAIL_ID IN (999301,999302,999303)")).scalar() == 0
         assert c.execute(sa.text("SELECT COUNT(*) FROM eid_process_log "
                                  "WHERE PROCESS_TYPE='subs_parse'")).scalar() == 0
-    stats2 = subs_pipeline(engine, FakeClient(), store, S, days=7, limit=3,
+    stats2 = subs_pipeline(engine, FakeClient(), store, S, start_date=SD_WIN,
+                           end_date=ED_WIN, limit=3,
                            fund_codes=CODES)     # 护栏放开: 恢复常规处理路径
     assert stats2["status"] == "DONE" and stats2["processed"] == 3
     assert "budget_stop" not in stats2           # 键仅在超预算时出现
@@ -408,8 +414,8 @@ def test_failed_isolation_bad_pdf(clean_db, tmp_path):
         def get(self, path, params=None):
             raise RuntimeError(f"boom download {params['instanceid']}")
 
-    stats = subs_pipeline(engine, BoomClient(), store, S, days=7, limit=2,
-                          fund_codes=CODES)
+    stats = subs_pipeline(engine, BoomClient(), store, S, start_date=SD_WIN,
+                          end_date=ED_WIN, limit=2, fund_codes=CODES)
 
     assert stats["status"] == "DONE"                # 单份失败不中止整批
     assert [u for u, _ in stats["failed"]] == ["999304"]

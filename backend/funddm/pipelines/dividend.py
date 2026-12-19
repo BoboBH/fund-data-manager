@@ -73,8 +73,9 @@ class DividendPipeline(DocumentPipeline):
         self.codes = list(codes) if codes else list(DEFAULT_CODES)
 
     def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
-        # LIMIT 下推 SQL(旧版口径): announcements=截断后行数, DONE 行计入 limit
-        return self._scan_bulletins(self.codes, start_date, limit=limit)
+        # LIMIT 下推 SQL(旧版口径): announcements=截断后行数, DONE 行计入 limit;
+        # end_date 透传上界收口窗口
+        return self._scan_bulletins(self.codes, start_date, end_date, limit=limit)
 
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
         # 与旧版 get_or_create_batch scope 逐键一致(codes 列表已预排序, dao
@@ -111,13 +112,14 @@ class DividendPipeline(DocumentPipeline):
 
 def dividend_pipeline(engine, client, store, settings,
                       days: int = 7, start_date: str | None = None,
-                      limit: int | None = None,
+                      end_date: str | None = None, limit: int | None = None,
                       report_codes: list[str] | None = None) -> dict:
-    """分红pipeline(兼容薄封装): 最近N天(或显式start_date)的分红公告(默认
+    """分红pipeline(兼容薄封装): 最近N天(或显式 start~end 窗口)的分红公告(默认
     FC130050, 可含FC130060) -> PDF确保已下载(复用document_pdf下载逻辑) ->
     文本提取 -> 事件解析 -> 按公告先删后插 -> 台账(PROCESS_TYPE='dividend_parse',
-    TARGET_ID=ANNOUNCE_DETAIL_ID)防重复。"""
+    TARGET_ID=ANNOUNCE_DETAIL_ID)防重复。end_date 缺省今日。"""
     start = start_date or (dt.date.today() - dt.timedelta(days=days)).isoformat()
     codes = sorted(set(report_codes)) if report_codes else list(DEFAULT_CODES)
     pipe = DividendPipeline(engine, client, store, settings, codes=codes)
-    return pipe.run(start, dt.date.today().isoformat(), limit=limit, order_desc=True)
+    return pipe.run(start, end_date or dt.date.today().isoformat(),
+                    limit=limit, order_desc=True)

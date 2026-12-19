@@ -81,8 +81,9 @@ class DocumentPipeline(abc.ABC):
     def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
         """候选公告行(反连接本 ledger_type 的 DONE 台账)。每行至少含
         ANNOUNCE_DETAIL_ID/UPLOAD_INFO_ID, FUND_CODE, REPORT_CODE, REPORT_NAME,
-        UPLOAD_DATE, PDF_PATH, DONE_SEEN。end_date 保留(当前扫描仅下界, 与旧版
-        一致: 不设上界, 未来日期公告/回扫窗口均可见)。limit 语义由子类定:
+        UPLOAD_DATE, PDF_PATH, DONE_SEEN。start_date/end_date 为窗口起止, 子类
+        应原样透传 _scan_bulletins(上界收口: 前向逐月推进窗不再吞掉后续月份;
+        end_date=None 开放上界向后兼容)。limit 语义由子类定:
         SQL 侧截断(dividend: DONE 行计入 limit)或交基类截断待处理清单(gaiyao)。"""
 
     @abc.abstractmethod
@@ -93,11 +94,13 @@ class DocumentPipeline(abc.ABC):
 
     # ---------- 共享: 扫描 / 台账 / PDF 确保 ----------
 
-    def _scan_bulletins(self, codes, start_date: str, limit: int | None = None,
-                        *, require_uid: bool = False,
+    def _scan_bulletins(self, codes, start_date: str, end_date: str | None = None,
+                        limit: int | None = None, *, require_uid: bool = False,
                         fund_codes: list[str] | None = None) -> list[dict]:
-        """eid_bulletin 公共扫描: 窗口内 REPORT_CODE IN codes 的公告 LEFT JOIN
-        DONE 台账(DONE_SEEN), UPLOAD_DATE DESC + UDID DESC 最新优先。limit 非
+        """eid_bulletin 公共扫描: 窗口内(start~end 闭区间)REPORT_CODE IN codes
+        的公告 LEFT JOIN DONE 台账(DONE_SEEN), UPLOAD_DATE DESC + UDID DESC 最新
+        优先。end_date=None 开放上界(向后兼容); 显式上界收口窗口 —— 前向逐月
+        推进时各窗互斥, 不再结构性漏早月行(倒走月窗全覆盖的前提)。limit 非
         None 时 SQL 侧截断(DONE 行计入 limit); require_uid 排除 UPLOAD_INFO_ID
         空行(无 PDF 可下, 永不可处理, gaiyao 口径); fund_codes 定向基金码。
         CAST 结果默认取连接排序规则(MySQL 8 为 utf8mb4_0900_ai_ci), 与表列
@@ -114,10 +117,11 @@ class DocumentPipeline(abc.ABC):
             "ON pl.PROCESS_TYPE = :ptype AND pl.STATUS = 'DONE' "
             "AND pl.TARGET_ID = CAST(b.UPLOAD_INFO_DETAIL_ID AS CHAR) "
             "COLLATE utf8mb4_general_ci "
-            "WHERE b.REPORT_CODE IN :codes AND b.UPLOAD_DATE >= :start"
+            "WHERE b.REPORT_CODE IN :codes AND b.UPLOAD_DATE >= :start{end}"
             "{uid}{fund} ORDER BY b.UPLOAD_DATE DESC, "
             "b.UPLOAD_INFO_DETAIL_ID DESC{lim}")
         sql = sql.format(
+            end=" AND b.UPLOAD_DATE <= :end" if end_date else "",
             uid=" AND b.UPLOAD_INFO_ID IS NOT NULL" if require_uid else "",
             fund=" AND b.FUND_CODE IN :fcs" if fund_codes else "",
             lim=" LIMIT :lim" if limit is not None else "")
@@ -126,6 +130,8 @@ class DocumentPipeline(abc.ABC):
             stmt = stmt.bindparams(bindparam("fcs", expanding=True))
         params: dict = {"codes": list(codes), "start": start_date,
                         "ptype": self.ledger_type}
+        if end_date:
+            params["end"] = end_date
         if fund_codes:
             params["fcs"] = list(fund_codes)
         if limit is not None:
@@ -172,7 +178,8 @@ class DocumentPipeline(abc.ABC):
             order_desc: bool = False, budget_min: int | None = None) -> dict:
         """模板方法: 扫描(台账防重) → 排序 → limit → 预算护栏 → 逐份(确保 PDF →
         子类业务 → DONE 台账) → 单份异常 FAILED 隔离 → 批次终态。
-        start_date/end_date 为窗口(当前扫描仅用下界); order_desc=True 最新优先;
+        start_date/end_date 为扫描窗口(经子类 scan_rows 透传 _scan_bulletins
+        起止界); order_desc=True 最新优先;
         budget_min 为时间预算(分钟), 超出即停(正常收尾)。返回 stats:
         {"status", "announcements": 窗口公告数, <success_key>: 成功份数,
         "failed": [(UDID, 错误摘要)...], "skipped_done": DONE 跳过数, "error",

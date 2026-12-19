@@ -48,7 +48,8 @@ announcements=窗口全量, limit 只截断待处理清单 —— 经理变更�
 manager_change_pipeline(...) 为兼容薄封装: {"status", "announcements",
 "processed", "failed", "skipped_done", "error", "rows", "high", "medium",
 "low", "snapshot"}; order_desc=True 最新优先。大范围回溯建议按月切片
-(--start 逐月推进)控制单窗口体量。
+(--start/--end 显式起止)控制单窗口体量 —— 扫描有上界收口, 任意方向逐月
+推进窗互斥不漏行。
 """
 from __future__ import annotations
 
@@ -114,8 +115,9 @@ class ManagerChangePipeline(DocumentPipeline):
 
     def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
         # limit 不下推 SQL: announcements 记窗口全量, limit 只截断待处理清单
-        # (基类做) —— DONE 行不占 limit 名额(大回溯积压可整批推进)。
-        return self._scan_bulletins([REPORT_CODE], start_date)
+        # (基类做) —— DONE 行不占 limit 名额(大回溯积压可整批推进); end_date
+        # 透传上界收口窗口(前向逐月推进窗互斥, 不再结构性漏早月行)。
+        return self._scan_bulletins([REPORT_CODE], start_date, end_date)
 
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
         return {"start": start_date, "limit": limit}

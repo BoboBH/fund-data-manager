@@ -29,7 +29,8 @@ FC190090 纯开放赎回)不产事件行 —— 不冒标; 台账 DONE 留痕(no
 
 subs_pipeline(...) 为兼容薄封装: {"status", "announcements", "processed",
 "failed", "skipped_done", "error", "events", "high", "medium", "low",
-"noevent"}。大范围回溯建议按月切片(--start 逐月推进)控制单窗口体量。
+"noevent"}。大范围回溯建议按月切片(--start/--end 显式起止)控制单窗口体量
+—— 扫描有上界收口, 任意方向逐月推进窗互斥不漏行。
 """
 from __future__ import annotations
 
@@ -73,8 +74,9 @@ class SubsPipeline(DocumentPipeline):
 
     def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
         # limit 不下推 SQL: announcements 记窗口全量, limit 只截断待处理清单
-        # (基类做) —— DONE 行不占 limit 名额(大回溯积压可整批推进)。
-        return self._scan_bulletins(list(SUBS_REPORT_CODES), start_date,
+        # (基类做) —— DONE 行不占 limit 名额(大回溯积压可整批推进); end_date
+        # 透传上界收口窗口(前向逐月推进窗互斥, 不再结构性漏早月行)。
+        return self._scan_bulletins(list(SUBS_REPORT_CODES), start_date, end_date,
                                     fund_codes=self.fund_codes or None)
 
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
@@ -116,14 +118,16 @@ class SubsPipeline(DocumentPipeline):
 
 def subs_pipeline(engine, client, store, settings, days: int = 7,
                   start_date: str | None = None,
+                  end_date: str | None = None,
                   limit: int | None = None,
                   fund_codes: list[str] | None = None) -> dict:
-    """申赎状态pipeline(兼容薄封装): 扫描近 N 天(或显式 start_date)FC190090/
-    FC190100/FC190110 公告(台账防重复, FAILED 下轮重试)→逐份确保 PDF 已下载/
-    复用→derive_action 状态规则→UK ODKU 落地 eid_fund_subs_ann 事件时序→
-    台账 DONE。limit 截断待处理清单(最新优先, 分夜跑); 语义不明公告只记台账;
-    fund_codes 定向基金码(定向补数, 缺省全市场)。大范围回溯按月切片
-    (--start 逐月推进)。"""
+    """申赎状态pipeline(兼容薄封装): 扫描近 N 天(或显式 start~end 窗口)
+    FC190090/FC190100/FC190110 公告(台账防重复, FAILED 下轮重试)→逐份确保
+    PDF 已下载/复用→derive_action 状态规则→UK ODKU 落地 eid_fund_subs_ann
+    事件时序→台账 DONE。end_date 缺省今日; limit 截断待处理清单(最新优先,
+    分夜跑); 语义不明公告只记台账; fund_codes 定向基金码(定向补数, 缺省全
+    市场)。大范围回溯按月切片(--start/--end 显式起止)。"""
     start = start_date or (dt.date.today() - dt.timedelta(days=days)).isoformat()
     pipe = SubsPipeline(engine, client, store, settings, fund_codes=fund_codes)
-    return pipe.run(start, dt.date.today().isoformat(), limit=limit, order_desc=True)
+    return pipe.run(start, end_date or dt.date.today().isoformat(),
+                    limit=limit, order_desc=True)

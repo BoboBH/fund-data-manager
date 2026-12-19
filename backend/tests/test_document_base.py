@@ -2,12 +2,15 @@
 
 仿 test_collector_base / test_dividend_pipeline 的 fake client + RawStore 模式,
 dev MySQL 真库哨兵隔离: 公告哨兵码 ZZDB001(真站码表无 Z 前缀)/基金族 ZZDB01,
-UPLOAD_INFO_DETAIL_ID 999701~999704 / UPLOAD_INFO_ID 999801~999804, 台账
-PROCESS_TYPE='zzdocbase_parse', RAW/批次域 'zz_docbase'; 前后条件 DELETE +
-收尾 0 残留断言; RAW 落盘 tmp_path, 以在盘 PDF_PATH 复用为主(零 HTTP), 仅
-下载分支用例经 FakeClient 回 fitz 现制 PDF。基类走真 SQL(eid_bulletin LEFT
-JOIN eid_process_log 反连接 / eid_process_log 台账 / eid_crawl_batch 批次),
-DemoPipeline 只提供最小业务(记录 text + DONE 台账, poison 份抛错)。
+UPLOAD_INFO_DETAIL_ID 999701~999716 / UPLOAD_INFO_ID 999801~999816(999711~
+999716 为扫描窗口用例三行×三月), 台账 PROCESS_TYPE='zzdocbase_parse', RAW/批次
+域 'zz_docbase'; 前后条件 DELETE + 收尾 0 残留断言; RAW 落盘 tmp_path, 以在盘
+PDF_PATH 复用为主(零 HTTP), 仅下载分支用例经 FakeClient 回 fitz 现制 PDF。
+基类走真 SQL(eid_bulletin LEFT JOIN eid_process_log 反连接 / eid_process_log
+台账 / eid_crawl_batch 批次), DemoPipeline 只提供最小业务(记录 text + DONE
+台账, poison 份抛错)。窗口用例: FC100050 真站码哨行验证 _scan_bulletins 起止
+双界(上界缺月3行), 倒走月窗(月3窗→月1-2窗)并集全覆盖 + 台账防重 —— 前向开窗
+(start 有界无终界)结构性漏早月行的回归锚。
 """
 import datetime as dt
 
@@ -26,13 +29,16 @@ from funddm.raw_store import RawStore
 
 FC, FID = "ZZDB01", "ZZFIDDB"
 RCODE = "ZZDB001"
-UDIDS = [999701, 999702]
-UIDS = [999801, 999802]
+RC_MAN = "FC100050"  # 真站码: 窗口上界用例(与真站 FC100050 行混扫, 断言按哨行过滤)
+UDIDS = [999701, 999702, 999711, 999712, 999713, 999714, 999715, 999716]
+UIDS = [999801, 999802, 999811, 999812, 999813, 999814, 999815, 999816]
 TARGETS = [str(u) for u in UDIDS]
 PTYPE = "zzdocbase_parse"
 DOM = "zz_docbase"
 BASE = "https://eid.csrc.gov.cn"
 D1, D2 = dt.date(2026, 1, 10), dt.date(2026, 6, 20)  # 旧/新两份(排序用)
+# 窗口用例三个月(各两行): W1/W2 在扫描窗内, W3 在上界外
+W1, W2, W3 = dt.date(2026, 3, 10), dt.date(2026, 4, 10), dt.date(2026, 5, 10)
 START = "2000-01-01"
 
 
@@ -67,7 +73,8 @@ class FakeClient:
 class DemoPipeline(DocumentPipeline):
     """最小具体子类: 业务=记录 (UDID, text) + DONE 台账; poison 份抛错(毒份
     隔离/台账 FAILED 由基类兜)。scan_rows 演示 gaiyao 型口径: limit 不下推
-    SQL, 由基类截断待处理清单(SQL 侧截断口径由 dividend 测试覆盖)。"""
+    SQL, 由基类截断待处理清单(SQL 侧截断口径由 dividend 测试覆盖); end_date
+    透传 _scan_bulletins 上界。"""
 
     ledger_type = PTYPE
     domain = DOM
@@ -79,7 +86,7 @@ class DemoPipeline(DocumentPipeline):
         self.seen: list[tuple[str, str | None]] = []
 
     def scan_rows(self, start_date, end_date, limit):
-        return self._scan_bulletins([RCODE], start_date)
+        return self._scan_bulletins([RCODE], start_date, end_date)
 
     def process_doc(self, row, text):
         udid = str(row["ANNOUNCE_DETAIL_ID"])
@@ -91,11 +98,11 @@ class DemoPipeline(DocumentPipeline):
         return {"rows": 1}
 
 
-def _brow(udid, uid, udate, pdf_path=None):
+def _brow(udid, uid, udate, pdf_path=None, rcode=RCODE):
     return {"UPLOAD_INFO_DETAIL_ID": udid, "UPLOAD_INFO_ID": uid,
             "XBRL_INSTANCE_ID": None, "FUND_ID": FID, "FUND_CODE": FC,
             "FUND_SHORT_NAME": "ZZDB基类测试基金", "ORGAN_NAME": "ZZDB测试机构",
-            "REPORT_CODE": RCODE, "REPORT_NAME": "ZZDB01测试公告",
+            "REPORT_CODE": rcode, "REPORT_NAME": "ZZDB01测试公告",
             "REPORT_DESC": None, "REPORT_YEAR": None, "UPLOAD_DATE": udate,
             "REPORT_SEND_DATE": udate, "TABLE_NAME": "PDF",
             "CORRECTIONS_NUM": 0, "PDF_PATH": pdf_path, "XBRL_PATH": None,
@@ -312,3 +319,56 @@ def test_stats_shape_summary_and_download(clean_db, tmp_path, monkeypatch):
     assert cat["DOMAIN"] == DOM and cat["BATCH_ID"]
     assert cat["DATA_DATE"] == D1                            # 登记取公告 UPLOAD_DATE
     assert n_led == 2
+
+
+def _seed_window_rows(engine, rcode):
+    """窗口用例 6 行(三月各两行, FC100050 或哨兵码, 无 PDF 也可扫)。"""
+    rows = [_brow(999711, 999811, W1, rcode=rcode), _brow(999712, 999812, W1, rcode=rcode),
+            _brow(999713, 999813, W2, rcode=rcode), _brow(999714, 999814, W2, rcode=rcode),
+            _brow(999715, 999815, W3, rcode=rcode), _brow(999716, 999816, W3, rcode=rcode)]
+    with engine.begin() as c:
+        insert_rows(c, t_bulletin, rows, ["PDF_PATH", "XBRL_PATH"])
+
+
+def test_scan_end_bound_excludes_later_months(clean_db, tmp_path):
+    """扫描上界: _scan_bulletins start~end 双界只返回窗口内行(W3 月行被排除),
+    end 缺省(None)开放上界向后兼容(全部可见) —— 前向开窗结构性漏行的修复点。
+    真站 FC100050 码混扫: 断言只对哨行(UDID 集合)。"""
+    engine = clean_db
+    _seed_window_rows(engine, RC_MAN)
+    pipe = DemoPipeline(engine, FakeClient(), RawStore(str(tmp_path)), S)
+
+    got = pipe._scan_bulletins([RC_MAN], "2026-03-01", "2026-04-30")
+    ids = {r["ANNOUNCE_DETAIL_ID"] for r in got}
+    assert {999711, 999712, 999713, 999714} <= ids           # W1+W2 月行在内
+    assert 999715 not in ids and 999716 not in ids           # W3 月行被上界排除
+
+    open_ids = {r["ANNOUNCE_DETAIL_ID"] for r in
+                pipe._scan_bulletins([RC_MAN], "2026-03-01")}  # 无上界(向后兼容)
+    assert {999711, 999712, 999713, 999714, 999715, 999716} <= open_ids
+
+
+def test_backward_windows_full_coverage_ledger_dedupe(clean_db, tmp_path):
+    """倒走月窗全覆盖: 先月3窗(上界收口, announcements 恰 2)再月1-2窗(恰 4)
+    → 并集覆盖全部行; 大窗重跑全 skipped_done(台账防重, 零重处理) —— 与前向
+    开窗(月1行被后续窗起点排除)互为镜像的回归锚。"""
+    engine = clean_db
+    store = RawStore(str(tmp_path))
+    _seed_disk_pdfs(engine, store, [(999711, 999811, W1), (999712, 999812, W1),
+                                    (999713, 999813, W2), (999714, 999814, W2),
+                                    (999715, 999815, W3), (999716, 999816, W3)])
+    pipe = DemoPipeline(engine, FakeClient(), store, S)
+
+    r3 = pipe.run("2026-05-01", "2026-05-31", order_desc=True)
+    assert r3["announcements"] == 2 and r3["processed"] == 2
+    assert [u for u, _ in pipe.seen] == ["999716", "999715"]  # 月3窗恰含月3行(新→旧)
+
+    r12 = pipe.run("2026-03-01", "2026-04-30", order_desc=True)
+    assert r12["announcements"] == 4 and r12["processed"] == 4
+    assert [u for u, _ in pipe.seen] == ["999716", "999715", "999714", "999713",
+                                         "999712", "999711"]  # 4~3 月降序补齐
+
+    r_all = pipe.run(START, None, order_desc=True)            # 开放大窗重跑
+    assert r_all["announcements"] == 6 and r_all["skipped_done"] == 6
+    assert r_all["processed"] == 0 and r_all["failed"] == []
+    assert len(pipe.seen) == 6                                # 台账防重: 无重复处理

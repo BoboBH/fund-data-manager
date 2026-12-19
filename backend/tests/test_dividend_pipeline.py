@@ -9,8 +9,9 @@ LEFT JOIN 只排除 DONE 台账, FAILED 下轮重试) → PDF 确保已下载(PD
 '1000-01-01' 占位) → 台账 DONE(DETAIL='events:N pdf:有/无')。
 
 隔离纪律(dev 库窗口内有真站 FC130050 公告数百条): 扫描 ORDER BY UPLOAD_DATE
-DESC + LIMIT → 哨兵公告 UPLOAD_DATE 一律置未来(今日+365d)恒排最前, limit 恰取
-哨兵行数 → 真站行不进扫描结果集, 不写真站台账/事件行。
+DESC + LIMIT → 哨兵公告 UPLOAD_DATE 一律置未来(今日+365d)恒排最前, 且 pipeline
+调用一律用显式窗口 SD_WIN~ED_WIN(今日+364~+370)恰覆盖哨兵邻域 —— 扫描上下界
+双收口, 真站行(<=今日)不进扫描结果集, 不写真站台账/事件行。
 
 哨兵与清理纪律: FUND_CODE='ZZDV01'(FUND_ID='ZZFID01'), 公告
 UPLOAD_INFO_DETAIL_ID 999201~999203 / UPLOAD_INFO_ID 999301~999303, 前后条件
@@ -38,6 +39,9 @@ UDIDS = [999201, 999202, 999203]
 TARGETS = [str(u) for u in UDIDS]
 # 未来日期: LIMIT 截断的扫描(UPLOAD_DATE DESC)恒先命中哨兵行, 真站行不进结果集
 UDATE = dt.date.today() + dt.timedelta(days=365)
+# 显式窗口(今日+364~+370)恰覆盖哨兵邻域: 扫描上下界双收口, 真站行(<=今日)不进窗
+SD_WIN = (UDATE - dt.timedelta(days=1)).isoformat()
+ED_WIN = (UDATE + dt.timedelta(days=5)).isoformat()
 BASE = "https://eid.csrc.gov.cn"
 DIV_TEXT = ("ZZDV01基金分红公告\n每10份基金份额派发现金红利0.50元\n"
             "权益登记日：2026年12月25日\n除息日：2027年1月5日\n红利发放日：2027年1月8日")
@@ -144,7 +148,7 @@ def test_dividend_flow_ledger_and_rerun(clean_db, tmp_path):
                    _brow(999202, None)])                             # 无 PDF → 标题规则
     fc = FakeClient()
 
-    stats = dividend_pipeline(engine, fc, store, S, days=7, limit=2)
+    stats = dividend_pipeline(engine, fc, store, S, start_date=SD_WIN, end_date=ED_WIN, limit=2)
 
     assert stats["status"] == "DONE"
     assert stats["announcements"] == 2
@@ -180,7 +184,7 @@ def test_dividend_flow_ledger_and_rerun(clean_db, tmp_path):
 
     # 重跑: 台账防重复 —— 公告仍在窗口(announcements=2)但全部 skipped,
     # 零下载零重解析, 事件行数不翻倍(先删后插幂等)
-    stats2 = dividend_pipeline(engine, fc, store, S, days=7, limit=2)
+    stats2 = dividend_pipeline(engine, fc, store, S, start_date=SD_WIN, end_date=ED_WIN, limit=2)
     assert stats2["status"] == "DONE"
     assert stats2["announcements"] == 2 and stats2["skipped_done"] == 2
     assert stats2["events"] == 0 and stats2["failed"] == []
@@ -200,7 +204,8 @@ def test_dividend_pdf_download_backfill(clean_db, tmp_path, monkeypatch):
     _seed(engine, [_brow(999203, 999303)])
     fc = FakeClient(payloads={999303: _make_pdf(DIV_TEXT)})
 
-    stats = dividend_pipeline(engine, fc, store, S, days=7, limit=1)
+    stats = dividend_pipeline(engine, fc, store, S, start_date=SD_WIN,
+                              end_date=ED_WIN, limit=1)
 
     assert stats["status"] == "DONE"
     assert stats["announcements"] == 1 and stats["events"] == 1
@@ -241,7 +246,7 @@ def test_dividend_download_failure_failed_ledger(clean_db, tmp_path):
                    _brow(999201, 999301, pdf_path=stored.rel_path)])  # 在盘 → 正常
     fc = FakeClient(raise_uids={999303})
 
-    stats = dividend_pipeline(engine, fc, store, S, days=7, limit=2)
+    stats = dividend_pipeline(engine, fc, store, S, start_date=SD_WIN, end_date=ED_WIN, limit=2)
 
     assert stats["status"] == "DONE"                           # 单份失败不中止整批
     assert stats["announcements"] == 2 and stats["events"] == 1
@@ -266,7 +271,7 @@ def test_dividend_download_failure_failed_ledger(clean_db, tmp_path):
     assert bat["ROWS_DONE"] == 1 and bat["REQUESTS_DONE"] == 2
 
     # 重跑: DONE 防重复跳过, FAILED 重试(再炸再记) —— 防重复只挡成功件
-    stats2 = dividend_pipeline(engine, fc, store, S, days=7, limit=2)
+    stats2 = dividend_pipeline(engine, fc, store, S, start_date=SD_WIN, end_date=ED_WIN, limit=2)
     assert stats2["announcements"] == 2 and stats2["skipped_done"] == 1
     assert stats2["events"] == 0
     assert [u for u, _ in stats2["failed"]] == ["999203"]
@@ -281,7 +286,8 @@ def test_dividend_fc130060_money_type(clean_db, tmp_path):
                          rname="ZZDV01货币基金收益支付公告")])
     fc = FakeClient()
 
-    stats = dividend_pipeline(engine, fc, store, S, days=7, limit=1,
+    stats = dividend_pipeline(engine, fc, store, S, start_date=SD_WIN,
+                              end_date=ED_WIN, limit=1,
                               report_codes=["FC130050", "FC130060"])
 
     assert stats["status"] == "DONE"
