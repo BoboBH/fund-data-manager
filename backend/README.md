@@ -129,3 +129,10 @@ WHERE b.REPORT_CODE='FC100050' AND b.PDF_PATH IS NOT NULL
 - **mDataProp 必带**: 净值端点缺 `mDataProp_0..4` 被钳制 ~20 行/页(已修复, `build_ao(mdata_props=...)`)
 - **PDF 端点单参数**: `instance_show_pdf_id.do` 只传 `instanceid`; 带任何附加参数会 404
 - **公告搜索日期跨度上限**: 超过约 1~3 个月的窗口静默返回空; 全量历史必须按月窗口切片(见 eid_scripts/index_div_year2.py 模式)
+
+## 设计约定: 文档类 pipeline 必须有处理状态机制
+凡涉及 PDF/HTML 文档处理(下载/解析/富化)的 pipeline, 必须配套处理状态表或状态标记——处理前查状态跳过已成功项, 处理后立即记录, 防止重复下载/重复解析(限速预算与效率)。
+- 通用台账: `eid_process_log`(UK: PROCESS_TYPE+TARGET_ID), 每个文档类 pipeline 用独立 PROCESS_TYPE 值
+- 域内状态列也算: 如 eid_bulletin.PDF_PATH 非空 = 已归档
+- 扫描 = 状态表反连接(只处理无 DONE 记录的); 失败记 FAILED 可重试; 重跑必须幂等
+- 已实现的 PROCESS_TYPE: gaiyao_parse(概要解析)
