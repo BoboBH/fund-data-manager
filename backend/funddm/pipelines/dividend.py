@@ -96,6 +96,11 @@ class DividendPipeline(DocumentPipeline):
         # 侧 sort_keys 序稳定)
         return {"codes": self.codes, "start": start_date, "limit": limit}
 
+    def prefer_xbrl(self, row: dict) -> bool:
+        """XBRL id 在手 → 跳过 PDF 预取(单请求解析; 失败回退时补取)。"""
+        return bool(row.get("XBRL_INSTANCE_ID")) or bool(
+            self.instance_names.get(str(row["ANNOUNCE_DETAIL_ID"])))
+
     def process_doc(self, row: dict, text: str | None) -> dict:
         """分红业务(双源): XBRL 实例 HTML 优先 → 分级多行(每份额类别一行,
         PER_UNIT_AMOUNT=元/10份÷10, HIGH); 无实例映射或解析失败 → PDF 文本
@@ -141,6 +146,9 @@ class DividendPipeline(DocumentPipeline):
                     "PARSE_NOTE": f"{base_note};per10={cl['PER_10']}",
                 })
         else:
+            if text is None and self.prefer_xbrl(row):
+                # XBRL 路由失败(跳过了预取) → 补取 PDF 文本再走标题/文本规则
+                _, text = self.ensure_pdf(row)
             events = extract_events(row["REPORT_CODE"], row["REPORT_NAME"], text)
             for ev in events:
                 # 提取器注释(REIT总额分配 total=...)与 title 注释拼接保留(同 events.py,

@@ -151,6 +151,12 @@ class DocumentPipeline(abc.ABC):
             PROCESS_TYPE=self.ledger_type, TARGET_ID=target, STATUS=status, DETAIL=detail)
         conn.execute(stmt.on_duplicate_key_update(STATUS=status, DETAIL=detail))
 
+    def prefer_xbrl(self, row: dict) -> bool:
+        """XBRL 优先钩子(2026-12-20): True = 该行跳过 ensure_pdf 预取(XBRL 路由
+        单请求即可解析, 省一半请求)。子类 XBRL 路由失败需 PDF 时, 在 process_doc
+        内自行补调 ensure_pdf(row)。默认 False(保持旧流程)。"""
+        return False
+
     def ensure_pdf(self, row: dict) -> tuple[str | None, str | None]:
         """确保单份公告 PDF 已归档, 返回 (RAW 相对路径, 全文文本)。
 
@@ -221,7 +227,10 @@ class DocumentPipeline(abc.ABC):
                     break
                 udid = str(row["ANNOUNCE_DETAIL_ID"])
                 try:
-                    _, text = self.ensure_pdf(row)
+                    if self.prefer_xbrl(row):
+                        text = None  # XBRL 优先: 不预取 PDF(单请求解析; 回退时子类自补)
+                    else:
+                        _, text = self.ensure_pdf(row)
                     summary = self.process_doc(row, text) or {}
                     n_ok += 1
                     if self.success_key:

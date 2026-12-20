@@ -447,7 +447,7 @@ def test_xbrl_route_real_fixture(clean_db, tmp_path, monkeypatch):
     assert stats["status"] == "DONE" and stats["failed"] == []
     assert stats["processed"] == 1 and stats["rows"] == 1 and stats["high"] == 1
     assert stats["snapshot"] == 1
-    assert fc.pdf_calls == [999701] and fc.xbrl_calls == [999901]
+    assert fc.pdf_calls == [] and fc.xbrl_calls == [999901]  # prefer_xbrl: XBRL id 在手跳过 PDF 预取(12-20)
 
     with engine.begin() as c:
         ann = c.execute(t_manager_change.select().where(
@@ -467,7 +467,7 @@ def test_xbrl_route_real_fixture(clean_db, tmp_path, monkeypatch):
     assert ann["CHANGE_DATE"] == dt.date(2026, 10, 30)
     assert ann["CONFIDENCE"] == "HIGH" and "type=增聘" in ann["PARSE_NOTE"]
     assert "instance_html_view" in ann["XBRL_URL"] and "instanceid=999901" in ann["XBRL_URL"]
-    assert xp["XBRL_PATH"] == "xbrl_instance/999901.html" and xp["PDF_PATH"]
+    assert xp["XBRL_PATH"] == "xbrl_instance/999901.html" and xp["PDF_PATH"] is None  # prefer_xbrl: 未预取 PDF(12-20)
     assert snap == "孙伟、仇泽民"                    # 留任共同经理+新任(权威名单)
     assert led["DETAIL"].startswith("high in=仇泽民") and "src=XBRL" in led["DETAIL"]
     assert cat["DOMAIN"] == "xbrl_instance"

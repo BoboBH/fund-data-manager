@@ -122,6 +122,10 @@ class ManagerChangePipeline(DocumentPipeline):
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
         return {"start": start_date, "limit": limit}
 
+    def prefer_xbrl(self, row: dict) -> bool:
+        """XBRL id 在手(advanced_search_xbrl.do 回填) → 跳过 PDF 预取(单请求)。"""
+        return bool(row.get("XBRL_INSTANCE_ID"))
+
     def process_doc(self, row: dict, text: str | None) -> dict:
         """经理变更业务(双源: XBRL 优先, PDF 回退): 解析 → UK 先删后插 +
         (HIGH 新任)fund_info 快照派生 + DONE 台账(同事务原子)。返回 stats。"""
@@ -133,6 +137,9 @@ class ManagerChangePipeline(DocumentPipeline):
             if segs:
                 parsed, src = _merge_segments(segs), "XBRL"
         if parsed is None:  # 无 XBRL/无表格/三列全空 → PDF 文本回退
+            if text is None and self.prefer_xbrl(row):
+                # XBRL 优先跳过了预取 → 补取 PDF 文本再回退
+                _, text = self.ensure_pdf(row)
             parsed = parse_manager_change(text, row["REPORT_NAME"])
         ann_row = {"ANNOUNCE_DETAIL_ID": row["ANNOUNCE_DETAIL_ID"],
                    "FUND_CODE": row["FUND_CODE"],
