@@ -6,7 +6,7 @@ LEFT JOIN 只排除 DONE 台账, FAILED 下轮重试) → PDF 确保已下载(PD
 三重校验 → RawStore 归档 document_pdf/<UDID>.pdf → catalog 登记 → PDF_PATH
 回填) → fitz 文本 → extract_events(无 PDF 时标题规则 LOW 占位行兜底) →
 按公告先删后插 eid_event_dividend(SOURCE_TYPE='ANNOUNCE', EX_DATE 缺失置
-'1000-01-01' 占位) → 台账 DONE(DETAIL='events:N pdf:有/无')。
+'1000-01-01' 占位) → 台账 DONE(DETAIL='events:N src=PDF pdf:有/无'(xbrl 源为 src=XBRL))。
 
 隔离纪律(dev 库窗口内有真站 FC130050 公告数百条): 扫描 ORDER BY UPLOAD_DATE
 DESC + LIMIT → 哨兵公告 UPLOAD_DATE 一律置未来(今日+365d)恒排最前, 且 pipeline
@@ -179,8 +179,8 @@ def test_dividend_flow_ledger_and_rerun(clean_db, tmp_path):
             t_process_log.c.TARGET_ID.in_(TARGETS[:2]))).mappings().all()}
     assert set(led) == {"999201", "999202"}
     assert all(r["STATUS"] == "DONE" for r in led.values())
-    assert led["999201"]["DETAIL"] == "events:1 pdf:有"
-    assert led["999202"]["DETAIL"] == "events:1 pdf:无"
+    assert led["999201"]["DETAIL"] == "events:1 src=PDF pdf:有"
+    assert led["999202"]["DETAIL"] == "events:1 src=PDF pdf:无"
 
     # 重跑: 台账防重复 —— 公告仍在窗口(announcements=2)但全部 skipped,
     # 零下载零重解析, 事件行数不翻倍(先删后插幂等)
@@ -232,7 +232,7 @@ def test_dividend_pdf_download_backfill(clean_db, tmp_path, monkeypatch):
     assert cat["DOMAIN"] == "document_pdf" and cat["BATCH_ID"]
     assert cat["DATA_DATE"] == UDATE
     assert bat["STATUS"] == "DONE"
-    assert led["STATUS"] == "DONE" and led["DETAIL"] == "events:1 pdf:有"
+    assert led["STATUS"] == "DONE" and led["DETAIL"] == "events:1 src=PDF pdf:有"
 
 
 def test_dividend_download_failure_failed_ledger(clean_db, tmp_path):
