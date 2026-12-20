@@ -28,6 +28,7 @@ log = logging.getLogger("funddm.em.nav_history")
 
 API_BASE = "https://api.fund.eastmoney.com"
 LSJZ_PATH = "/f10/lsjz"
+DOMAIN = "eastmoney"                   # RAW 归档域 + 目录 DOMAIN(与 nav/div 一致)
 BATCH_DOMAIN = "em_nav_history"        # 批次域; BATCH_ID=日期_域_序号(VARCHAR32) → 域名须短
 LSJZ_PAGE_SIZE = 20                    # 服务端硬钳实证(更大 pageSize 回显仍 20)
 LSJZ_UPDATES = ["UNIT_NAV", "ACC_NAV", "SUBS_STATUS", "REDEEM_STATUS", "PULL_DATE"]
@@ -80,24 +81,28 @@ class EmNavHistoryPipeline:
     def run(self, codes: list[str], start_date: str, end_date: str | None = None) -> dict:
         end = dt.date.fromisoformat(end_date) if end_date else dt.date.today()
         start = dt.date.fromisoformat(start_date)
+        ordered = sorted(set(codes))       # scope 与循环共用同一去重序列(键序稳定)
         stats = {"requests": 0, "rows": 0, "codes_failed": [], "status": "DONE",
                  "error": None}
         batch = None
         try:
-            if is_backed_off(self.engine, "eastmoney", LSJZ_PATH):
+            if start > end:
+                raise ValueError(f"invalid window: start {start} > end {end}")
+            if is_backed_off(self.engine, DOMAIN, LSJZ_PATH):
                 log.warning("eastmoney lsjz endpoint in backoff window, skip")
                 stats["status"] = "SKIPPED_BACKOFF"
                 return stats
             with self.engine.begin() as conn:
                 batch = get_or_create_batch(conn, BATCH_DOMAIN,
-                                            {"codes": sorted(codes), "start": start.isoformat(),
+                                            {"codes": ordered, "start": start.isoformat(),
                                              "end": end.isoformat()})
                 self.batch_id = batch["BATCH_ID"]
-            for code in sorted(set(codes)):
+            for code in ordered:
                 try:
                     self._run_code(code, start, end, stats)
-                except Exception:  # noqa: BLE001 — 单基金失败隔离, 记账后继续
+                except Exception as e:  # noqa: BLE001 — 单基金失败隔离, 记账后继续
                     stats["codes_failed"].append(code)
+                    stats["error"] = stats["error"] or f"{code}: {e}"[:500]
                     log.exception("nav_history code %s failed", code)
         except Exception as e:  # noqa: BLE001 — 整批收口(簿记失败等)
             stats["status"] = "FAILED"
@@ -106,7 +111,8 @@ class EmNavHistoryPipeline:
         if batch is not None:
             if stats["codes_failed"]:
                 stats["status"] = "FAILED"
-                stats["error"] = stats["error"] or f"codes failed: {stats['codes_failed']}"
+                stats["error"] = (f"codes failed: {stats['codes_failed']}; "
+                                  f"{stats['error'] or ''}")[:1000]
             try:
                 with self.engine.begin() as conn:
                     finish_batch(conn, batch["BATCH_ID"], stats["status"], stats["error"])
@@ -117,36 +123,43 @@ class EmNavHistoryPipeline:
         return stats
 
     def _run_code(self, code: str, start: dt.date, end: dt.date, stats: dict) -> None:
-        """单基金 FSRQ 降序翻页。首页失败即该基金失败(异常上抛)。"""
+        """单基金 FSRQ 降序翻页。首页失败即该基金失败(异常上抛)。
+        停页条件(先到先停): 页全旧于 start(水位线; 页1 命中同样止) /
+        页2+ 空页(陈旧 TotalCount 信号, div 空页止年同款护栏)。"""
         pull = dt.date.today()
         params = build_lsjz_params(code, 1)
         res = self.client.get(LSJZ_PATH, params, headers={"Referer": lsjz_referer(code)})
         parsed = parse_lsjz_body(res.content)
         total = parsed["total"]
         total_pages = -(-total // LSJZ_PAGE_SIZE) if total else 0
-        self._commit_code_page(code, 1, params, res, parsed["rows"], start, end, pull,
-                               stats)
-        if total_pages <= 1:
+        stop, _ = self._commit_code_page(code, 1, params, res, parsed["rows"], start,
+                                         end, pull, stats)
+        if total_pages <= 1 or stop:
             return
         for page_no in range(2, total_pages + 1):
             params = build_lsjz_params(code, page_no)
             res = self.client.get(LSJZ_PATH, params,
                                   headers={"Referer": lsjz_referer(code)})
             parsed = parse_lsjz_body(res.content)
-            stop = self._commit_code_page(code, page_no, params, res, parsed["rows"],
-                                          start, end, pull, stats)
+            stop, n_rows = self._commit_code_page(code, page_no, params, res,
+                                                  parsed["rows"], start, end, pull,
+                                                  stats)
             if stop:
+                break
+            if not n_rows:
+                log.warning("nav_history %s page %d empty — stop (stale TotalCount?)",
+                            code, page_no)
                 break
 
     def _commit_code_page(self, code, page_no, params, res, src_rows, start, end,
-                          pull, stats) -> bool:
+                          pull, stats) -> tuple[bool, int]:
         """单页事务: raw 归档+目录登记 + 行 ODKU + 游标簿记(原子)。
-        返回 True=停页(页全旧于 start; FSRQ 降序 → 后页必更旧)。"""
+        返回 (stop, 窗内行数); stop=True=页全旧于 start(FSRQ 降序 → 后页必更旧)。"""
         rows = [m for m in (map_lsjz_row(code, r, pull) for r in src_rows) if m]
         stop = bool(rows) and all(r["VAL_DATE"] < start for r in rows)
         window_rows = [r for r in rows if start <= r["VAL_DATE"] <= end]
         with self.engine.begin() as conn:
-            register_page(conn, self.store, self.batch_id, "eastmoney", LSJZ_PATH,
+            register_page(conn, self.store, self.batch_id, DOMAIN, LSJZ_PATH,
                           params, res, data_date=None,
                           relkey=f"nav_history/{code}/p{page_no:03d}.json")
             insert_rows(conn, t_em_fund_nav, window_rows, LSJZ_UPDATES)
@@ -156,7 +169,7 @@ class EmNavHistoryPipeline:
         stats["requests"] += 1
         log.info("nav_history %s page %d rows=%d (window %d)", code, page_no,
                  len(rows), len(window_rows))
-        return stop
+        return stop, len(window_rows)
 
 
 def em_nav_history(engine, client, store, settings, codes: list[str],

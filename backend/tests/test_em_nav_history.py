@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from funddm.db.engine import get_engine
 from funddm.db.models import t_crawl_batch, t_raw_fetch
 from funddm.em.client import EmFetchResult
-from funddm.em.nav_history import EmNavHistoryPipeline
+from funddm.em.nav_history import EmNavHistoryPipeline, parse_lsjz_body
 from funddm.raw_store import RawStore
 
 BASE = "https://api.fund.eastmoney.com"
@@ -72,8 +72,6 @@ def _mk(tmp_path, engine, bodies):
 
 
 def test_parse_lsjz_fixture():
-    import pathlib
-    from funddm.em.nav_history import parse_lsjz_body
     raw = pathlib.Path(__file__).parent.joinpath(
         "fixtures/em_lsjz_sample.json").read_bytes()
     out = parse_lsjz_body(raw)
@@ -85,12 +83,14 @@ def test_parse_lsjz_fixture():
 def test_history_window_and_watermark(tmp_path):
     engine = get_engine()
     _clean(engine)
-    bodies = {("ZZ9001", 1): _lsjz_body(ROWS_P1, total=22),
-              ("ZZ9001", 2): _lsjz_body(ROWS_P2, total=22)}
+    # total=62 → ceil=4 页: bodies 只备页1-2, 若水位线失效翻到页3 即 FakeLsjzClient
+    # AssertionError(该基金失败→FAILED)——测试对"停页判别力"敏感
+    bodies = {("ZZ9001", 1): _lsjz_body(ROWS_P1, total=62),
+              ("ZZ9001", 2): _lsjz_body(ROWS_P2, total=62)}
     stats = _mk(tmp_path, engine, bodies).run(
         ["ZZ9001"], start_date="2099-01-01", end_date="2099-12-31")
     assert stats["status"] == "DONE", stats
-    assert stats["requests"] == 2           # 页2 全旧于 start → 停, 页3 不取
+    assert stats["requests"] == 2           # 水位线: 页2 全旧于 start → 停; 页3/4 不取
     assert stats["rows"] == 2               # 页2 行全在窗外, 不入数
     with engine.connect() as c:
         rows = c.execute(sa.text(
@@ -162,3 +162,15 @@ def test_history_bad_code_isolated(tmp_path):
             "AND SCOPE_JSON LIKE '%2099-01-01%'")).scalar()
     assert n == 1
     assert err and "codes failed" in err
+
+
+def test_history_page1_fully_old_stops(tmp_path):
+    engine = get_engine()
+    _clean(engine)
+    bodies = {("ZZ9006", 1): _lsjz_body([_rec("2019-06-01", dw="0.9"),
+                                         _rec("2019-05-01", dw="0.9")], total=40)}
+    stats = _mk(tmp_path, engine, bodies).run(
+        ["ZZ9006"], start_date="2099-01-01", end_date="2099-12-31")
+    assert stats["status"] == "DONE"
+    assert stats["requests"] == 1           # 页1 全旧于 start → 停, 页2 不取
+    assert stats["rows"] == 0
