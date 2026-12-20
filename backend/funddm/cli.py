@@ -147,6 +147,13 @@ def main():
                      help="基金代码列表(可多个), 如 000001 270042")
     p22.add_argument("--start", required=True, help="窗口起点 YYYY-MM-DD(含)")
     p22.add_argument("--end", default=None, help="窗口终点 YYYY-MM-DD(含, 缺省今日)")
+    p23 = sub.add_parser("em-div-history",
+                         help="天天基金网按基金历史分红(真站, 限流): fhsp_<码> 静态页单请求全史"
+                              "(每10份→每份换算), 窗口 [--start,--end]; 重跑ODKU幂等")
+    p23.add_argument("--fund-code", nargs="+", required=True,
+                     help="基金代码列表(可多个), 如 000032 110022")
+    p23.add_argument("--start", required=True, help="窗口起点 YYYY-MM-DD(含)")
+    p23.add_argument("--end", default=None, help="窗口终点 YYYY-MM-DD(含, 缺省今日)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -254,7 +261,8 @@ def main():
         from funddm.pipelines.subs import subs_pipeline
         stats = subs_pipeline(engine, client, store, s, days=args.days,
                               start_date=args.start, end_date=args.end, limit=args.limit)
-    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-div-backfill", "em-nav-history"):
+    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-div-backfill", "em-nav-history",
+                      "em-div-history"):
         from funddm.coord.ratelimit import LocalRateLimiter
         from funddm.em.client import EmClient
         em = EmClient(s, LocalRateLimiter(s.min_interval, s.max_interval),
@@ -268,6 +276,14 @@ def main():
         elif args.cmd == "em-div-backfill":
             from funddm.em.div import em_div_backfill
             stats = em_div_backfill(engine, em, store, s, years=args.year)
+        elif args.cmd == "em-div-history":
+            from funddm.em.div_history import API_BASE, em_div_history
+            # fhsp 静态页在 fundf10.eastmoney.com 域——与默认 em 客户端不同源,
+            # 同 lsjz 口径按主机另建客户端(错域即 404)
+            em_f10 = EmClient(s, LocalRateLimiter(s.min_interval, s.max_interval),
+                              on_health=_make_on_health(engine), base_url=API_BASE)
+            stats = em_div_history(engine, em_f10, store, s, codes=args.fund_code,
+                                   start_date=args.start, end_date=args.end)
         elif args.cmd == "em-nav-history":
             from funddm.em.nav_history import API_BASE, em_nav_history
             # lsjz 在 api.fund.eastmoney.com 域——与默认 em 客户端(fund.eastmoney.com)

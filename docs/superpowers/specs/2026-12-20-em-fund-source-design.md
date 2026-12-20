@@ -142,6 +142,9 @@ funddm/em/div.py       EmDivPipeline：run(years, lookback_days=10) → 逐年
 funddm/em/nav_history.py EmNavHistoryPipeline（§4.1）：run(codes, start, end) →
                        f10/lsjz 逐基金翻页 → ODKU 入 em_fund_nav → 批次
                        DOMAIN='em_nav_history'
+funddm/em/div_history.py EmDivHistoryPipeline（§4.2）：run(codes, start, end) →
+                       fhsp_<码>.html 静态页单请求全史 → ODKU 入 em_fund_div →
+                       批次 DOMAIN='em_div_history'
 ```
 
 CLI 子命令（cli.py 追加，退出码约定沿用 `status==DONE→0`）：
@@ -149,7 +152,8 @@ CLI 子命令（cli.py 追加，退出码约定沿用 `status==DONE→0`）：
 - `em-nav-daily [--date YYYY-MM-DD]`：全市场净值快照（缺省今日；惯例 T+1 晚间跑）；
 - `em-div-daily [--lookback N]`：分红增量（缺省回看 10 天水位线）；
 - `em-div-backfill --year N [--year N ...]`：指定年份全量回补（2026 ≈ 7 分钟）；
-- `em-nav-history --fund-code <码>... --start YYYY-MM-DD [--end YYYY-MM-DD]`：按基金历史净值窗口拉取（§4.1）。
+- `em-nav-history --fund-code <码>... --start YYYY-MM-DD [--end YYYY-MM-DD]`：按基金历史净值窗口拉取（§4.1）；
+- `em-div-history --fund-code <码>... --start YYYY-MM-DD [--end YYYY-MM-DD]`：按基金历史分红窗口拉取（§4.2）。
 
 ### 4.1 em-nav-history（2026-12-20 追加，用户批准）
 
@@ -161,6 +165,19 @@ CLI 子命令（cli.py 追加，退出码约定沿用 `status==DONE→0`）：
 - 隔离：单基金失败记账 codes_failed 后继续下一只（页失败即止该基金剩余页）；批次 DOMAIN='em_nav_history'（BATCH_ID=日期_域_序号 列宽 VARCHAR(32)，域名须短）；
 - raw 归档 `eastmoney/nav_history/<码>/p<N>.json` + 目录登记 PARAM_SHA256 幂等；
 - CLI `em-nav-history --fund-code ... --start ... [--end ...]`；成本 ≈80s/基金/年（限流 4.5~7.5s/页），大列表分批。
+
+### 4.2 em-div-history（2026-12-20 追加，用户批准）
+
+按基金代码列表+起止日期拉历史分红（与 §4.1 同骨架；fhsp 静态页端点实证落地）：
+
+- 端点：`GET https://fundf10.eastmoney.com/fhsp_<6位码>.html`——**静态服务端渲染 HTML，单请求含该基金全部分红历史，无分页**（2026-12-20 实证 000032：27 数据行 2019-03-05~2026-10-22，与 dt=8 全市场口径对照一致）；无需 Referer（纯 UA 请求实测可用），编码 UTF-8（decode_body utf-8→gbk 回退）；
+- 金额换算：页内"每10份派现金X元" → `PER_UNIT_DIV = X/10`（与 dt=8 每份口径对照核验：fhsp 0.0800/10份 ≡ dt=8 每份 0.008）；表头列序 年份|权益登记日|除息日|每10份分红|分红发放日 → SOURCE_YEAR/RECORD_DATE/EX_DATE/PER_UNIT_DIV/PAY_DATE（按单元格内容解析，不依赖 align 属性）；
+- 无分红基金：页渲染 `<td colspan='5'>暂无分红信息!</td>`（110022/110011/005827 实证确无分红）→ 0 行 DONE；
+- 已排除死路（不再探索）：F10DataApi.aspx 弃用/空返回；lsjz FHFCZ 分红标记不全（000032 四笔仅标一笔，1-of-4）；api.fund.eastmoney.com/f10/FHSPList 路由 404；
+- ODKU 更新列 `[FUND_NAME, RECORD_DATE, PAY_DATE, PER_UNIT_DIV, SOURCE_YEAR]`——FUND_NAME 取自页 `<title>`（`<名>(<码>)基金分红送配`），可回填既有行名称；UK（FUND_CODE, EX_DATE）不变；
+- 拆分信息表（页内 class fhxq，dt=9 语义）明确不入本表（§7 口径不变）；
+- raw 归档 `eastmoney/div_history/<码>.html` + 目录登记（params={} 空参稳定 SHA，单请求/基金目录不增殖）；批次 DOMAIN='em_div_history'；
+- CLI `em-div-history --fund-code ... --start ... [--end ...]`；客户端须以 `base_url=API_BASE`（fundf10.eastmoney.com）构建——与默认 em 客户端（fund.eastmoney.com）不同源，同 §4.1 按主机另建；成本 1 请求/基金，极廉价。
 
 ## 5. 数据流与错误处理
 
