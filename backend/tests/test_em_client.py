@@ -66,10 +66,11 @@ def test_get_success_acquires_limiter_once():
 
 
 def test_get_retries_on_503_then_success():
-    sess = FakeSession([FakeResp(status=503), FakeResp(status=200, content=b"x")])
-    c = EmClient(S, FakeLimiter(), session=sess, retry_sleep=lambda s: None)
+    lim, sess = FakeLimiter(), FakeSession([FakeResp(status=503), FakeResp(status=200, content=b"x")])
+    c = EmClient(S, lim, session=sess, retry_sleep=lambda s: None)
     assert c.get("/Data/Fund_JJJZ_Data.aspx", {}).content == b"x"
     assert len(sess.calls) == 2
+    assert lim.n == 2  # 限流项目规则: 每次尝试必过 limiter
 
 
 def test_get_exhausts_retries_raises():
@@ -78,6 +79,14 @@ def test_get_exhausts_retries_raises():
     with pytest.raises(EmFetchError):
         c.get("/Data/x.aspx", {})
     assert len(sess.calls) == 3
+
+
+def test_get_non_retryable_404_returned_as_result():
+    sess = FakeSession([FakeResp(status=404, content=b"gone")])
+    c = EmClient(S, FakeLimiter(), session=sess, retry_sleep=lambda s: None)
+    res = c.get("/Data/x.aspx", {})
+    assert res.status_code == 404 and res.content == b"gone"
+    assert len(sess.calls) == 1  # 404 不重试, 由调用方结构校验兜底
 
 
 def test_get_network_error_retries_then_raises():
@@ -95,6 +104,7 @@ def test_health_reported_on_final_failure():
                  on_health=lambda d, e, ok, note: events.append((d, e, ok)))
     with pytest.raises(EmFetchError):
         c.get("/Data/x.aspx", {})
+    assert len(events) == 1  # 终态健康簿记一次, 非逐尝试上报
     assert events[-1] == ("eastmoney", "/Data/x.aspx", False)
 
 
