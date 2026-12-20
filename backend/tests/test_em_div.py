@@ -59,7 +59,7 @@ def _clean(engine):
             t_crawl_batch.c.SCOPE_JSON.like("%9999%")))
         c.execute(t_raw_fetch.delete().where(
             t_raw_fetch.c.DOMAIN == "eastmoney",
-            t_raw_fetch.c.RAW_PATH.like("%/div/999/%")))
+            t_raw_fetch.c.RAW_PATH.like("%/div/9999/%")))
 
 
 def test_div_daily_watermark_stops(tmp_path):
