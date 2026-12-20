@@ -9,21 +9,22 @@ from funddm.eid.client import EidClient
 from funddm.raw_store import RawStore
 from funddm.utils.logger import get_logger
 
-def make_runtime(settings=None):
-    s = settings or get_settings()
-    engine = get_engine(s.db_url)
-    limiter = LocalRateLimiter(s.min_interval, s.max_interval)
-
+def _make_on_health(engine):
+    """EID/EM 共用健康回调 → eid_endpoint_health 簿记。独立短连接, 失败不影响采集。"""
     def _on_health(domain, endpoint, ok, note):
-        """EID 健康回调 → eid_endpoint_health 簿记(激活退避梯度)。独立短连接,失败不影响采集。"""
         try:
             with engine.begin() as conn:
                 from funddm.db.dao import record_health
                 record_health(conn, domain, endpoint, ok, note)
         except Exception:  # noqa: BLE001
             get_logger().exception("record_health failed: %s %s", domain, endpoint)
+    return _on_health
 
-    client = EidClient(s, limiter, on_health=_on_health)
+def make_runtime(settings=None):
+    s = settings or get_settings()
+    engine = get_engine(s.db_url)
+    limiter = LocalRateLimiter(s.min_interval, s.max_interval)
+    client = EidClient(s, limiter, on_health=_make_on_health(engine))
     store = RawStore(s.data_root)
     return s, engine, client, store
 
@@ -124,6 +125,12 @@ def main():
                      help="本次最多处理份数(最新优先, 分夜跑; 不下推SQL, DONE行不占名额)")
     p18.add_argument("--start", default=None, help="显式窗口起点 YYYY-MM-DD(缺省 today-days)")
     p18.add_argument("--end", default=None, help="显式窗口终点 YYYY-MM-DD(月度切片用; 缺省今日)")
+    p19 = sub.add_parser("em-nav-daily",
+                         help="天天基金网全市场净值快照(真站, 限流4.5~7.5s/请求): 页宽500翻页, "
+                              "全市场~2.6万行/53页约5分钟; 行ODKU幂等(UK 基金+批次净值日); "
+                              "VAL_DATE=源批次日(QDII类滞后1-2天, 用户已确认该口径)")
+    p19.add_argument("--date", default=None,
+                     help="采集批次日 YYYY-MM-DD(缺省今日; 惯例T+1晚间跑)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -131,8 +138,10 @@ def main():
             dt.datetime.strptime(d, "%Y-%m-%d")
         except ValueError:
             ap.error(f"--dates 无效日期 {d!r}，期望 YYYY-MM-DD")
-    # --start/--end 同口径先验(nav-catchup/bulletin-daily)
-    for flag, d in (("--start", getattr(args, "start", None)), ("--end", getattr(args, "end", None))):
+    # --start/--end/--date 同口径先验(nav-catchup/bulletin-daily/em-nav-daily)
+    for flag, d in (("--start", getattr(args, "start", None)),
+                    ("--end", getattr(args, "end", None)),
+                    ("--date", getattr(args, "date", None))):
         if d is None:
             continue
         try:
@@ -229,6 +238,20 @@ def main():
         from funddm.pipelines.subs import subs_pipeline
         stats = subs_pipeline(engine, client, store, s, days=args.days,
                               start_date=args.start, end_date=args.end, limit=args.limit)
+    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-div-backfill"):
+        from funddm.coord.ratelimit import LocalRateLimiter
+        from funddm.em.client import EmClient
+        em = EmClient(s, LocalRateLimiter(s.min_interval, s.max_interval),
+                      on_health=_make_on_health(engine))
+        if args.cmd == "em-nav-daily":
+            from funddm.em.nav import em_nav_daily
+            stats = em_nav_daily(engine, em, store, s, pull_date=args.date)
+        elif args.cmd == "em-div-daily":
+            from funddm.em.div import em_div_daily
+            stats = em_div_daily(engine, em, store, s, lookback_days=args.lookback)
+        else:
+            from funddm.em.div import em_div_backfill
+            stats = em_div_backfill(engine, em, store, s, years=args.year)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码
