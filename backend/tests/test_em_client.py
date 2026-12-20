@@ -115,3 +115,12 @@ def test_health_reported_on_success():
                  on_health=lambda d, e, ok, note: events.append((d, e, ok)))
     c.get("/Data/Fund_JJJZ_Data.aspx", {})
     assert events == [("eastmoney", "/Data/Fund_JJJZ_Data.aspx", True)]
+
+
+def test_get_headers_override_merged():
+    sess = FakeSession([FakeResp(status=200)])
+    c = EmClient(S, FakeLimiter(), session=sess, retry_sleep=lambda s: None)
+    c.get("/f10/lsjz", {}, headers={"Referer": "http://fundf10.eastmoney.com/jjjz_270042.html"})
+    sent = sess.calls[0]["headers"]
+    assert sent["Referer"] == "http://fundf10.eastmoney.com/jjjz_270042.html"
+    assert sent["Accept-Language"].startswith("zh-CN")  # 其余默认头保留

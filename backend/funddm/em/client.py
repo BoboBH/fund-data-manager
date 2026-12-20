@@ -60,14 +60,19 @@ class EmClient:
         self.on_health = on_health
         self.log = logging.getLogger("funddm.em.client")
 
-    def get(self, path: str, params: dict | None = None) -> EmFetchResult:
-        """GET 原始响应(任意状态码); 调用方负责结构校验。3 次尝试后 EmFetchError。"""
+    def get(self, path: str, params: dict | None = None,
+            headers: dict | None = None) -> EmFetchResult:
+        """GET 原始响应(任意状态码); 调用方负责结构校验。3 次尝试后 EmFetchError。
+        headers: 调用方逐请求覆盖/追加头(如 lsjz 端点按基金 Referer), 与默认
+        HEADERS 合并(调用方优先), 不改变默认头行为。"""
         url = self.base_url + path
         last_err = None
+        req_headers = dict(HEADERS)
+        req_headers.update(headers or {})
         for attempt in range(3):
             self.limiter.acquire()
             try:
-                resp = self.session.get(url, params=params, headers=HEADERS,
+                resp = self.session.get(url, params=params, headers=req_headers,
                                         timeout=self.settings.request_timeout)
             except requests.RequestException as e:
                 last_err = f"{type(e).__name__}: {e}"

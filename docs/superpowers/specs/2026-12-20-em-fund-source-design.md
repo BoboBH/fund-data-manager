@@ -139,13 +139,28 @@ funddm/em/div.py       EmDivPipeline：run(years, lookback_days=10) → 逐年
                        rank=FSRQ desc 翻页, EX_DATE < (today-lookback) 即停页 →
                        raw 落盘 eastmoney/div/<year>/p<N>.txt → ODKU 入
                        em_fund_div → 批次 DOMAIN='em_div_pipeline'
+funddm/em/nav_history.py EmNavHistoryPipeline（§4.1）：run(codes, start, end) →
+                       f10/lsjz 逐基金翻页 → ODKU 入 em_fund_nav → 批次
+                       DOMAIN='em_nav_history'
 ```
 
 CLI 子命令（cli.py 追加，退出码约定沿用 `status==DONE→0`）：
 
 - `em-nav-daily [--date YYYY-MM-DD]`：全市场净值快照（缺省今日；惯例 T+1 晚间跑）；
 - `em-div-daily [--lookback N]`：分红增量（缺省回看 10 天水位线）；
-- `em-div-backfill --year N [--year N ...]`：指定年份全量回补（2026 ≈ 7 分钟）。
+- `em-div-backfill --year N [--year N ...]`：指定年份全量回补（2026 ≈ 7 分钟）；
+- `em-nav-history --fund-code <码>... --start YYYY-MM-DD [--end YYYY-MM-DD]`：按基金历史净值窗口拉取（§4.1）。
+
+### 4.1 em-nav-history（2026-12-20 追加，用户批准）
+
+按基金代码列表+起止日期拉历史净值（§7 原列"不做"的历史回补，经 f10/lsjz 端点实证落地）：
+
+- 端点：`GET https://api.fund.eastmoney.com/f10/lsjz?fundCode=<码>&pageIndex=N&pageSize=20`（2026-12-20 实证）：服务端钳 **20 行/页**（更大 pageSize 回显仍 20）、FSRQ 降序、TotalCount=全史行数驱动总页数；**Referer 必带** `http://fundf10.eastmoney.com/jjjz_<码>.html`，缺失即 `ErrCode=-999`（由 EmClient 新增 headers override 参数承担，逐请求覆盖默认头）；
+- 窗口语义：`[start, end]`（end 缺省今日），FSRQ 降序翻页，页内全部早于 start 即停页（后页必更旧）；晚于 end 的窗外行不入库但继续翻页；响应纯 JSON，逐行含真实日期+当日申赎状态；
+- ODKU 更新列 `[UNIT_NAV, ACC_NAV, SUBS_STATUS, REDEEM_STATUS, PULL_DATE]`，**不含 FUND_NAME/PRE_***（源无此数据）——lsjz 行落库名称/前日列为 NULL，同时不覆盖既有富行；可将"前日转行"产生的无状态行升级为真实历史状态；
+- 隔离：单基金失败记账 codes_failed 后继续下一只（页失败即止该基金剩余页）；批次 DOMAIN='em_nav_history'（BATCH_ID=日期_域_序号 列宽 VARCHAR(32)，域名须短）；
+- raw 归档 `eastmoney/nav_history/<码>/p<N>.json` + 目录登记 PARAM_SHA256 幂等；
+- CLI `em-nav-history --fund-code ... --start ... [--end ...]`；成本 ≈80s/基金/年（限流 4.5~7.5s/页），大列表分批。
 
 ## 5. 数据流与错误处理
 

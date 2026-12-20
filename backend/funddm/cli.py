@@ -139,6 +139,14 @@ def main():
                          help="天天基金网分红指定年份全量回补(真站, 限流; 2026约67页7分钟)")
     p21.add_argument("--year", nargs="+", type=int, required=True,
                      help="年份可多个, 如 2026 2025")
+    p22 = sub.add_parser("em-nav-history",
+                         help="天天基金网按基金历史净值(真站, 限流): f10/lsjz 逐基金翻页(20行/页"
+                              "服务端钳), 窗口 [--start,--end]; 逐行真实日期+当日申赎状态, 可升级"
+                              "前日转行的无状态行; 成本≈80s/基金/年, 大列表请分批")
+    p22.add_argument("--fund-code", nargs="+", required=True,
+                     help="基金代码列表(可多个), 如 000001 270042")
+    p22.add_argument("--start", required=True, help="窗口起点 YYYY-MM-DD(含)")
+    p22.add_argument("--end", default=None, help="窗口终点 YYYY-MM-DD(含, 缺省今日)")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
@@ -246,7 +254,7 @@ def main():
         from funddm.pipelines.subs import subs_pipeline
         stats = subs_pipeline(engine, client, store, s, days=args.days,
                               start_date=args.start, end_date=args.end, limit=args.limit)
-    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-div-backfill"):
+    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-div-backfill", "em-nav-history"):
         from funddm.coord.ratelimit import LocalRateLimiter
         from funddm.em.client import EmClient
         em = EmClient(s, LocalRateLimiter(s.min_interval, s.max_interval),
@@ -257,9 +265,13 @@ def main():
         elif args.cmd == "em-div-daily":
             from funddm.em.div import em_div_daily
             stats = em_div_daily(engine, em, store, s, lookback_days=args.lookback)
-        else:
+        elif args.cmd == "em-div-backfill":
             from funddm.em.div import em_div_backfill
             stats = em_div_backfill(engine, em, store, s, years=args.year)
+        elif args.cmd == "em-nav-history":
+            from funddm.em.nav_history import em_nav_history
+            stats = em_nav_history(engine, em, store, s, codes=args.fund_code,
+                                   start_date=args.start, end_date=args.end)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
     # 退出码约定(Task 16 起所有子命令沿用): 各 handler 返回含 "status" 的 stats dict, main 统一转退出码
