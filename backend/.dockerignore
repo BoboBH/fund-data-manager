@@ -1,0 +1,9 @@
+.venv/
+data/
+logs/
+config/settings.yaml
+config/settings.container.yaml
+tests/
+scripts/__pycache__/
+__pycache__/
+.pypytest_cache/

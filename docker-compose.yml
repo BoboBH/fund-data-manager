@@ -1,0 +1,22 @@
+# fund-data-manager 部署 v1(2026-12-20)
+# 依赖: 本机 Windows Docker Desktop; MySQL/Redis 用本机(宿主机)实例, 容器经
+# host.docker.internal 访问 —— 不容器化数据库(用户指定)。
+# 启动: docker compose up -d --build   停止: docker compose down
+# 接口: http://localhost:8100  (GET /health /tasks; POST /tasks/{name}/start|stop)
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: funddm-api
+    ports:
+      - "8100:8100"
+    volumes:
+      # 口令等敏感配置不入镜像, 容器专用覆盖文件挂载(指向 host.docker.internal)
+      - ./backend/config/settings.container.yaml:/app/config/settings.yaml
+      # 原始件与日志落在宿主机, 与宿主机运行共享
+      - ./backend/data:/app/data
+      - ./backend/logs:/app/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped

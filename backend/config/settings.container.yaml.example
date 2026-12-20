@@ -1,0 +1,12 @@
+# 容器专用配置(挂载为 /app/config/settings.yaml; 不入库)
+# MySQL/Redis 用宿主机实例: Windows Docker Desktop 内置 host.docker.internal
+db_url: "mysql+pymysql://root:{本机口令}@host.docker.internal:3306/funddm?charset=utf8mb4"
+data_root: "/app/data/raw"
+base_url: "https://eid.csrc.gov.cn"
+min_interval: 4.5
+max_interval: 7.5
+page_size_nav: 300
+page_size_bulletin: 200
+request_timeout: 30
+backoff_base: 30.0
+log_dir: "/app/logs"

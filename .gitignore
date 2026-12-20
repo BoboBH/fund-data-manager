@@ -6,3 +6,4 @@ logs/
 export/
 .claude/
 backend/scripts/__pycache__/
+backend/config/settings.container.yaml
