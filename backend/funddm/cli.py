@@ -131,6 +131,14 @@ def main():
                               "VAL_DATE=源批次日(QDII类滞后1-2天, 用户已确认该口径)")
     p19.add_argument("--date", default=None,
                      help="采集批次日 YYYY-MM-DD(缺省今日; 惯例T+1晚间跑)")
+    p20 = sub.add_parser("em-div-daily",
+                         help="天天基金网分红增量(真站, 限流): 当年除息日降序翻页至"
+                              "回看水位线; 行ODKU幂等(UK 基金+除息日)")
+    p20.add_argument("--lookback", type=int, default=10, help="回看天数(缺省10)")
+    p21 = sub.add_parser("em-div-backfill",
+                         help="天天基金网分红指定年份全量回补(真站, 限流; 2026约67页7分钟)")
+    p21.add_argument("--year", nargs="+", type=int, required=True,
+                     help="年份可多个, 如 2026 2025")
     args = ap.parse_args()
     # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
     for d in getattr(args, "dates", ()) or []:
