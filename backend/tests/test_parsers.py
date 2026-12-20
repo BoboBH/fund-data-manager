@@ -20,10 +20,35 @@ def test_nav_rows_to_db_shape():
             "ASSET_NAV","GAIN_PER","GAIN_PER_WAN","SEVEN_DAY_YIELD","UPLOAD_DATE","FETCH_ID"} <= set(r0)
     assert r0["CLASS_CODE"]  # 来自 classification.code，非空
     assert r0["FETCH_ID"] == 1
-    assert nav[0]["SHARE_NAV"] is None and nav[0]["UPLOAD_DATE"] is None  # 探针行0数值为空 → None
+    fields = ("SHARE_NAV", "TOTAL_NAV", "ASSET_NAV", "GAIN_PER", "GAIN_PER_WAN", "SEVEN_DAY_YIELD")
+    assert all(any(r[k] is not None for k in fields) for r in nav)  # 全NULL占位行已过滤(12-20 规则)
     f0 = funds[0]
     assert f0["INFO_STATUS"] == "SKELETON" and f0["FUND_CODE"]
     assert registry[0]["SOURCE_DOMAIN"] == "nav_snapshot" and registry[0]["SOURCE_BATCH_ID"] == "B1"
+
+def test_nav_rows_filter_all_null():
+    """全NULL占位行写入前过滤(12-20 实证: EID 类别分页结构 ~1.0 万行/日空行);
+    仅七日年化/万份收益有值的货币基金行保留; funds/registry 宇宙引导不受影响。"""
+    rows = [
+        {"fund": {"idStr": "991001", "shortName": "占位行"}, "code": "ZZ0001",
+         "classification": {"code": "2030-1030"}, "valuationDate": "2026-12-18",
+         "shareNetValue": "", "totalNetValue": "", "assetNetValue": "",
+         "gainPer": "", "gainPerWan": "", "yearSevenDayYieldRate": "",
+         "uploadDate": "2026-12-18"},
+        {"fund": {"idStr": "991002", "shortName": "货基"}, "code": "ZZ0002",
+         "classification": {"code": "2030-1050"}, "valuationDate": "2026-12-18",
+         "shareNetValue": "", "totalNetValue": "", "assetNetValue": "",
+         "gainPer": "", "gainPerWan": 0.9, "yearSevenDayYieldRate": 1.85,
+         "uploadDate": "2026-12-18"},
+        {"fund": {"idStr": "991003", "shortName": "股基"}, "code": "ZZ0003",
+         "classification": {"code": "2030-1010"}, "valuationDate": "2026-12-18",
+         "shareNetValue": 1.23, "totalNetValue": 1.45, "assetNetValue": "",
+         "gainPer": 0.5, "gainPerWan": "", "yearSevenDayYieldRate": "",
+         "uploadDate": "2026-12-18"},
+    ]
+    nav, funds, _ = nav_rows_to_db(rows, source_batch_id="B2", fetch_id=1)
+    assert [r["FUND_CODE"] for r in nav] == ["ZZ0002", "ZZ0003"]  # 全NULL行剔除; 货基行保留
+    assert len(funds) == 3  # 宇宙引导照常(占位行基金仍注册)
 
 def test_nav_dedupes_fund_rows():
     """funds/registry 按 EID_FUND_ID 首见去重；nav 行不去重。"""

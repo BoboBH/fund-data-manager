@@ -20,8 +20,18 @@ def _s(v):
 def parse_nav_page(payload: dict) -> tuple[int, list[dict]]:
     return int(payload.get("iTotalDisplayRecords") or 0), payload.get("aaData") or []
 
+_NAV_VALUE_FIELDS = ("SHARE_NAV", "TOTAL_NAV", "ASSET_NAV",
+                     "GAIN_PER", "GAIN_PER_WAN", "SEVEN_DAY_YIELD")
+
+
 def nav_rows_to_db(rows: list[dict], source_batch_id: str, fetch_id: int):
-    """返回 (nav_rows, fund_rows, registry_rows)。"""
+    """返回 (nav_rows, fund_rows, registry_rows)。
+
+    全 NULL 占位行在写入前过滤(2026-12-20 用户规则+实证): EID 每日披露按基金
+    类别分页, 同一份额会在"汇总类(2030-1030)"与所属类别各出现一次, 汇总行
+    ~72% 六个值字段全空(~1.0 万行/日)——零信息不入库; 磁盘 raw 原样件仍保留
+    全量可追溯。货币基金行(SHARE_NAV NULL 但有万份收益/七日年化)不受影响。
+    """
     nav, funds, registry = [], [], []
     seen_funds: set = set()
     for r in rows:
@@ -31,7 +41,16 @@ def nav_rows_to_db(rows: list[dict], source_batch_id: str, fetch_id: int):
         if not fid or not code or not _s(r.get("valuationDate")):
             continue
         cls = (r.get("classification") or {}).get("code") or "-"
-        nav.append({
+        # 宇宙注册必须先于占位行过滤: 占位行的基金同样真实存在, 首见(无后缀 master
+        # 份额)命名不受行是否带值影响
+        if fid not in seen_funds:  # first-wins：保留 master 份额的无后缀名称/代码
+            seen_funds.add(fid)
+            funds.append({"EID_FUND_ID": fid, "FUND_CODE": code, "SHORT_NAME": _s(r.get("shortName")),
+                          "INFO_STATUS": "SKELETON"})
+            registry.append({"EID_FUND_ID": fid, "FUND_CODE": code, "FUND_NAME": _s(r.get("shortName")),
+                             "SOURCE_DOMAIN": "nav_snapshot", "SOURCE_BATCH_ID": source_batch_id,
+                             "TRACK_FLAG": 1})
+        row = {
             "EID_FUND_ID": fid, "FUND_CODE": code, "CLASS_CODE": cls,
             "VALUATION_DATE": _s(r.get("valuationDate")),
             "SHARE_NAV": _num(r.get("shareNetValue")),
@@ -41,14 +60,10 @@ def nav_rows_to_db(rows: list[dict], source_batch_id: str, fetch_id: int):
             "GAIN_PER_WAN": _num(r.get("gainPerWan")),
             "SEVEN_DAY_YIELD": _num(r.get("yearSevenDayYieldRate")),
             "UPLOAD_DATE": _s(r.get("uploadDate")), "FETCH_ID": fetch_id,
-        })
-        if fid not in seen_funds:  # first-wins：保留 master 份额的无后缀名称/代码
-            seen_funds.add(fid)
-            funds.append({"EID_FUND_ID": fid, "FUND_CODE": code, "SHORT_NAME": _s(r.get("shortName")),
-                          "INFO_STATUS": "SKELETON"})
-            registry.append({"EID_FUND_ID": fid, "FUND_CODE": code, "FUND_NAME": _s(r.get("shortName")),
-                             "SOURCE_DOMAIN": "nav_snapshot", "SOURCE_BATCH_ID": source_batch_id,
-                             "TRACK_FLAG": 1})
+        }
+        if not any(row[k] is not None for k in _NAV_VALUE_FIELDS):
+            continue  # 全NULL占位行: 零信息不入库
+        nav.append(row)
     return nav, funds, registry
 
 def parse_bulletin_page(payload: dict) -> tuple[int, list[dict]]:

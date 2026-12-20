@@ -121,7 +121,7 @@ def test_snapshot_upserts(tmp_path):
                                   "WHERE EID_FUND_ID=:f"), {"f": FID_FIRST}).scalar()
         cat = c.execute(sa.text("SELECT ID, DATA_DATE, RAW_PATH, ENDPOINT FROM eid_raw_fetch_catalog "
                                 "WHERE DOMAIN='nav_snapshot' AND RAW_PATH LIKE '%/2099-01-02/page_000000.json'")).mappings().first()
-    assert nav_n == 20 and info_n == 9 and reg_n == 9  # fixture: 20 份额行, 9 只基金(首见去重)
+    assert nav_n == 14 and info_n == 9 and reg_n == 9  # fixture: 20 行中 6 行全NULL占位已过滤(12-20 规则), 9 只基金(首见去重)
     assert track == 0  # TRACK_FLAG 不在 ODKU 更新列内 → 人工置 0 不被覆盖
     assert cat["DATA_DATE"].isoformat() == "2099-01-02"
     assert "2099-01-02/page_000000.json" in cat["RAW_PATH"]
@@ -182,7 +182,10 @@ def test_catchup_relkey_uses_window_dir(tmp_path):
 def test_malformed_row_skipped_and_logged(tmp_path, caplog):
     engine = get_engine()
     _clean(engine)
-    good = FIXTURE["aaData"][0]
+    _vfields = ("shareNetValue", "totalNetValue", "assetNetValue", "gainPer",
+                "gainPerWan", "yearSevenDayYieldRate")
+    good = next(r for r in FIXTURE["aaData"]
+                if any(r.get(k) not in (None, "") for k in _vfields))  # 有值行(全NULL占位行已被过滤规则剔除)
     bad = dict(FIXTURE["aaData"][1])
     bad.pop("valuationDate")  # 缺估值日 → 解析层丢弃, 不得入库
     fc = FakeClient({"iTotalDisplayRecords": 2, "aaData": [good, bad]})
