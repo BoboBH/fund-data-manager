@@ -102,8 +102,18 @@ class DividendPipeline(DocumentPipeline):
         extract_events 回退(MEDIUM, 单行)。按公告先删后插 eid_event_dividend +
         DONE 台账(同事务原子)。返回 {"events": 插入事件行数}(基类并入 stats)。"""
         xname = self.instance_names.get(str(row["ANNOUNCE_DETAIL_ID"]))
+        iid = row.get("XBRL_INSTANCE_ID")
         parsed = src = None
-        if xname:
+        if iid:  # 主路径: bulletin.XBRL_INSTANCE_ID(advanced_search_xbrl.do 回填)
+            html, xurl = self._ensure_xbrl_view(row, int(iid))
+            if html:
+                parsed = parse_dividend_xbrl(html)
+                if parsed:
+                    src = "XBRL"
+                else:
+                    log.warning("xbrl dividend parse empty udid=%s iid=%s, fall back",
+                                row["ANNOUNCE_DETAIL_ID"], iid)
+        if parsed is None and xname:  # 辅路径: 显式实例名(/xbrl/REPORT/HTML/...)
             html, xurl = self._ensure_xbrl_html(row, xname)
             if html:
                 parsed = parse_dividend_xbrl(html)
@@ -154,6 +164,36 @@ class DividendPipeline(DocumentPipeline):
                          f"events:{len(rows)} src={src or 'PDF'} "
                          f"pdf:{'有' if row.get('PDF_PATH') else '无'}")
         return {"events": len(rows)}
+
+    def _ensure_xbrl_view(self, row: dict, iid: int) -> tuple[str | None, str | None]:
+        """XBRL 实例视图(instance_html_view.do?instanceid=<XBRL id>)——iid 来自
+        advanced_search_xbrl.do 回填的 bulletin.XBRL_INSTANCE_ID(XBRL 体系 id,
+        与公告明细 id 不同空间)。校验/归档/回填与名字路径同契约, 失败不外抛。"""
+        udid = row["ANNOUNCE_DETAIL_ID"]
+        params = {"instanceid": iid, "uploadInfoDetailId": udid}
+        url = self.settings.base_url + ENDPOINTS["xbrl_view"]
+        try:
+            res = self.client.get(ENDPOINTS["xbrl_view"], params)
+            if not self._valid_xbrl(res.content):
+                res = self.client.get(ENDPOINTS["xbrl_view"], params)
+            if not self._valid_xbrl(res.content):
+                log.warning("bad dividend xbrl view iid=%s (%dB) after retry, fall back",
+                            iid, len(res.content))
+                return None, None
+        except Exception:  # noqa: BLE001
+            log.exception("dividend xbrl view fetch failed iid=%s, fall back", iid)
+            return None, None
+        stored = self.store.save(XBRL_DOMAIN, f"{iid}.html", res.content, meta={
+            "url": url, "params": params, "batch_id": self._batch_id,
+            "http_status": res.status_code, "content_type": res.content_type})
+        with self.engine.begin() as c:
+            _register(c, self._batch_id, XBRL_DOMAIN, ENDPOINTS["xbrl_view"], params,
+                      url, res, stored, row.get("UPLOAD_DATE"))
+            c.execute(sa.text("UPDATE eid_bulletin SET XBRL_PATH=:p "
+                              "WHERE UPLOAD_INFO_DETAIL_ID=:u"),
+                      {"p": stored.rel_path, "u": udid})
+        row["XBRL_PATH"] = stored.rel_path
+        return res.content.decode("utf-8", errors="replace"), url
 
     def _ensure_xbrl_html(self, row: dict, name: str) -> tuple[str | None, str | None]:
         """确保分红 XBRL 实例 HTML 可得(给定实例名), 返回 (html 文本, URL)。
