@@ -174,3 +174,22 @@ def test_history_page1_fully_old_stops(tmp_path):
     assert stats["status"] == "DONE"
     assert stats["requests"] == 1           # 页1 全旧于 start → 停, 页2 不取
     assert stats["rows"] == 0
+
+
+def test_history_rows_above_end_do_not_stop(tmp_path):
+    engine = get_engine()
+    _clean(engine)
+    # 页1-2 全部晚于 end(窗外, 不入库但必须继续翻页); 页3 窗口内 → 必须取到
+    bodies = {("ZZ9007", 1): _lsjz_body([_rec("2099-12-28"), _rec("2099-12-27")], total=60),
+              ("ZZ9007", 2): _lsjz_body([_rec("2099-12-26"), _rec("2099-12-25")], total=60),
+              ("ZZ9007", 3): _lsjz_body([_rec("2099-03-01", dw="1.5")], total=60)}
+    stats = _mk(tmp_path, engine, bodies).run(
+        ["ZZ9007"], start_date="2099-01-01", end_date="2099-06-30")
+    assert stats["status"] == "DONE"
+    assert stats["requests"] == 3
+    assert stats["rows"] == 1
+    with engine.connect() as c:
+        row = c.execute(sa.text(
+            "SELECT UNIT_NAV FROM em_fund_nav WHERE FUND_CODE='ZZ9007'")).first()
+    # DECIMAL(20,8) 回读带标度, 按数值比较
+    assert row is not None and row[0] == Decimal("1.5")

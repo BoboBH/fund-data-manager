@@ -154,7 +154,9 @@ class EmNavHistoryPipeline:
     def _commit_code_page(self, code, page_no, params, res, src_rows, start, end,
                           pull, stats) -> tuple[bool, int]:
         """单页事务: raw 归档+目录登记 + 行 ODKU + 游标簿记(原子)。
-        返回 (stop, 窗内行数); stop=True=页全旧于 start(FSRQ 降序 → 后页必更旧)。"""
+        返回 (stop, 映射行数); stop=True=页全旧于 start(FSRQ 降序 → 后页必更旧)。
+        行数按映射行计(含窗外行)——空页判据是"源端无行", 窗外行不得误判为空页
+        提前终止(复审回归修复 2026-12-20)。"""
         rows = [m for m in (map_lsjz_row(code, r, pull) for r in src_rows) if m]
         stop = bool(rows) and all(r["VAL_DATE"] < start for r in rows)
         window_rows = [r for r in rows if start <= r["VAL_DATE"] <= end]
@@ -169,7 +171,7 @@ class EmNavHistoryPipeline:
         stats["requests"] += 1
         log.info("nav_history %s page %d rows=%d (window %d)", code, page_no,
                  len(rows), len(window_rows))
-        return stop, len(window_rows)
+        return stop, len(rows)
 
 
 def em_nav_history(engine, client, store, settings, codes: list[str],
