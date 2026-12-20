@@ -26,7 +26,14 @@ _XBRL_SEARCH = "/fund/disclose/advanced_search_xbrl.do"
 _COLS = ["fundCode", "classificationCode", "fundId", "organName",
          "reportDesp", "reportSendDate", "uploadInfoId", "uploadDate"]
 
-# 公告码 → 该类型管线的台账 PROCESS_TYPE(回填后重置 DONE, 让管线升级为 XBRL 源)
+# 公告码 → {台账类型, 已升级排除谓词}: 回填后重置 DONE 让管线升级为 XBRL 源;
+# "已升级排除" = 落地表已是 XBRL 源的公告不再重置(否则每次回填都循环重处理,
+# 2026-12-20 实证: Nov 320 行 DONE 被第二轮重置)。TARGET_ID=公告明细id 字符串。
+_UPGRADE_EXCLUDE = {
+    "FC100050": ("eid_fund_manager_change_ann", "SOURCE_KIND"),
+    "FC130050": ("eid_event_dividend", "SOURCE_TYPE"),
+    "FC130060": ("eid_event_dividend", "SOURCE_TYPE"),
+}
 LEDGER_BY_CODE = {
     "FC130050": "dividend_parse",
     "FC130060": "dividend_parse",
@@ -38,6 +45,16 @@ LEDGER_BY_CODE = {
     "FC190100": "subs_parse",
     "FC190110": "subs_parse",
 }
+
+
+def _exclude_pred(code: str) -> str:
+    """已升级排除谓词(无落地标记的类型返回恒假→不排除)。"""
+    t = _UPGRADE_EXCLUDE.get(code)
+    if not t:
+        return "1=0"
+    table, col = t
+    return (f"TARGET_ID NOT IN (SELECT CAST(ANNOUNCE_DETAIL_ID AS CHAR) "
+            f"COLLATE utf8mb4_general_ci FROM {table} WHERE {col}='XBRL')")
 
 
 def _month_windows(start_date: str, end_date: str):
@@ -111,7 +128,8 @@ def backfill_xbrl_ids(engine, client, report_codes, start_date: str, end_date: s
                     "DELETE FROM eid_process_log WHERE PROCESS_TYPE=:lt "
                     "AND STATUS='DONE' AND TARGET_ID IN (SELECT CAST(UPLOAD_INFO_DETAIL_ID AS CHAR) "
                     "COLLATE utf8mb4_general_ci FROM eid_bulletin WHERE REPORT_CODE=:c "
-                    "AND XBRL_INSTANCE_ID IS NOT NULL AND UPLOAD_DATE BETWEEN :s AND :e)"),
+                    "AND XBRL_INSTANCE_ID IS NOT NULL AND UPLOAD_DATE BETWEEN :s AND :e) "
+                    "AND " + _exclude_pred(code)),
                     {"lt": ledger_type, "c": code, "s": start_date, "e": end_date})
                 stats["ledger_reset"] += res.rowcount
     log.info("xbrl id backfill %s %s~%s: %s", codes, start_date, end_date, stats)
