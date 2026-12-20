@@ -54,6 +54,7 @@ DDL = [
 def upgrade() -> None:
     # 注: 不走 op.execute —— 其内部 text() 会把 COMMENT 里的 ":开放申购" 之类
     # (冒号紧跟 ] 等非 \w 字符)解析为绑定参数报错; exec_driver_sql 原样下发。
+    # 注: 此法不支持 alembic --sql 离线模式(op.get_bind() 为 None); 本项目全部走实库升级, 无离线 SQL 生成需求。
     for sql in DDL:
         op.get_bind().exec_driver_sql(sql)
 
