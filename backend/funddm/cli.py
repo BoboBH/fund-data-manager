@@ -28,6 +28,18 @@ def make_runtime(settings=None):
     store = RawStore(s.data_root)
     return s, engine, client, store
 
+def split_codes(values: list[str]) -> list[str]:
+    """--fund-code 兼容逗号分隔: ["000032,110022"] / ["000032","110022"] 皆可,
+    去重保序(API params 传单值逗号串时由 task_runner 模板直传)。"""
+    out: list[str] = []
+    for part in values:
+        for c in part.split(","):
+            c = c.strip()
+            if c and c not in out:
+                out.append(c)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser("funddm")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -282,7 +294,8 @@ def main():
             # 同 lsjz 口径按主机另建客户端(错域即 404)
             em_f10 = EmClient(s, LocalRateLimiter(s.min_interval, s.max_interval),
                               on_health=_make_on_health(engine), base_url=API_BASE)
-            stats = em_div_history(engine, em_f10, store, s, codes=args.fund_code,
+            stats = em_div_history(engine, em_f10, store, s,
+                                   codes=split_codes(args.fund_code),
                                    start_date=args.start, end_date=args.end)
         elif args.cmd == "em-nav-history":
             from funddm.em.nav_history import API_BASE, em_nav_history
@@ -290,7 +303,8 @@ def main():
             # 不同源, 须按主机另建客户端(2026-12-20 E2E 实证: 错域 404 HTML → 解析炸)
             em_api = EmClient(s, LocalRateLimiter(s.min_interval, s.max_interval),
                               on_health=_make_on_health(engine), base_url=API_BASE)
-            stats = em_nav_history(engine, em_api, store, s, codes=args.fund_code,
+            stats = em_nav_history(engine, em_api, store, s,
+                                   codes=split_codes(args.fund_code),
                                    start_date=args.start, end_date=args.end)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)

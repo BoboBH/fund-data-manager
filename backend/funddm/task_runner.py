@@ -58,6 +58,25 @@ TASK_REGISTRY: dict[str, dict] = {
         "argv": ["{python}", "-m", "funddm.cli", "manager-info-refresh"],
         "desc": "经理主档刷新(纯DB, 无HTTP)",
     },
+    # ---- EM(天天基金)任务(2026-12-20): 源站限流任务, 全局单飞行兜底不可并发 ----
+    "em_nav_daily": {
+        "argv": ["{python}", "-m", "funddm.cli", "em-nav-daily", "--date", "{date}"],
+        "desc": "EM全市场净值快照(53页≈5分钟限流; date 如 2026-12-20, 惯例T+1晚跑)",
+    },
+    "em_div_daily": {
+        "argv": ["{python}", "-m", "funddm.cli", "em-div-daily", "--lookback", "{lookback}"],
+        "desc": "EM分红增量(除息日降序至水位线; lookback 天数如 10)",
+    },
+    "em_nav_history": {
+        "argv": ["{python}", "-m", "funddm.cli", "em-nav-history",
+                 "--fund-code", "{codes}", "--start", "{start}", "--end", "{end}"],
+        "desc": "EM按基金历史净值(codes逗号分隔如 000032,110022; ≈80s/基金/年)",
+    },
+    "em_div_history": {
+        "argv": ["{python}", "-m", "funddm.cli", "em-div-history",
+                 "--fund-code", "{codes}", "--start", "{start}", "--end", "{end}"],
+        "desc": "EM按基金历史分红(codes逗号分隔; 1请求/基金, 秒级)",
+    },
 }
 
 

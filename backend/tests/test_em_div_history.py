@@ -182,18 +182,18 @@ def test_backoff_gate_skips(tmp_path):
 
     engine = get_engine()
     _clean(engine)
-    _t0 = datetime.now().replace(microsecond=0) - timedelta(seconds=1)
     _until = datetime.now() + timedelta(hours=1)
+    _note = "test_backoff_gate_skips"   # 哨兵注记: 清理按注记精确匹配, 不依赖 TIME_ADD
     with engine.begin() as c:
         c.execute(t_endpoint_health.delete().where(
             t_endpoint_health.c.DOMAIN == "eastmoney",
             t_endpoint_health.c.ENDPOINT == "/fhsp",
-            t_endpoint_health.c.TIME_ADD >= _t0))
+            t_endpoint_health.c.NOTES == _note))
         c.execute(insert(t_endpoint_health).values(
             DOMAIN="eastmoney", ENDPOINT="/fhsp", CONSECUTIVE_FAILURES=3,
-            BACKOFF_UNTIL=_until, TIME_ADD=_t0,
-            LAST_FAILURE_AT=_t0).on_duplicate_key_update(
-            CONSECUTIVE_FAILURES=3, BACKOFF_UNTIL=_until))
+            BACKOFF_UNTIL=_until, NOTES=_note,
+            LAST_FAILURE_AT=datetime.now()).on_duplicate_key_update(
+            CONSECUTIVE_FAILURES=3, BACKOFF_UNTIL=_until, NOTES=_note))
     try:
         stats = _mk(tmp_path, engine, {}).run(["ZZ9009"], start_date="2099-01-01",
                                               end_date="2099-12-31")
@@ -204,7 +204,7 @@ def test_backoff_gate_skips(tmp_path):
             c.execute(t_endpoint_health.delete().where(
                 t_endpoint_health.c.DOMAIN == "eastmoney",
                 t_endpoint_health.c.ENDPOINT == "/fhsp",
-                t_endpoint_health.c.TIME_ADD >= _t0))
+                t_endpoint_health.c.NOTES == _note))
 
 
 def test_div_history_bad_code_isolated(tmp_path):
