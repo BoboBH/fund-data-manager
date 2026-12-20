@@ -320,3 +320,33 @@ t_process_log = Table("eid_process_log", metadata,
     Column("DETAIL", String(1000)),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
 )
+
+# ---------- 天天基金网源镜像表(em_ 前缀, 与 eid_* 平级; 0013 DDL 一一对应,
+# 列按天天基金网源结构定义, 设计文档 docs/superpowers/specs/2026-12-20-em-fund-source-design.md) ----------
+
+t_em_fund_nav = Table("em_fund_nav", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("FUND_CODE", String(16), nullable=False),
+    Column("VAL_DATE", Date, nullable=False),
+    Column("FUND_NAME", String(256)),
+    Column("UNIT_NAV", Numeric(20, 8)),
+    Column("ACC_NAV", Numeric(20, 8)),
+    Column("PRE_UNIT_NAV", Numeric(20, 8)),
+    Column("PRE_ACC_NAV", Numeric(20, 8)),
+    Column("SUBS_STATUS", String(20)),
+    Column("REDEEM_STATUS", String(20)),
+    Column("PULL_DATE", Date, nullable=False),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
+
+t_em_fund_div = Table("em_fund_div", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("FUND_CODE", String(16), nullable=False),
+    Column("EX_DATE", Date, nullable=False),
+    Column("FUND_NAME", String(256)),
+    Column("RECORD_DATE", Date),
+    Column("PAY_DATE", Date),
+    Column("PER_UNIT_DIV", Numeric(20, 8)),
+    Column("SOURCE_YEAR", SmallInteger),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
