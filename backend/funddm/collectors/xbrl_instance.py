@@ -26,6 +26,8 @@ log = logging.getLogger("funddm.xbrl")
 
 # XBRL 视图为服务端渲染 HTML: 无魔数可验, 以 HTTP 200 + 最小体积近似校验
 _MIN_BYTES = 1024
+# 分红管线自理代码: DividendPipeline XBRL 优先双源(抓取+解析+归档一体), 此处排除防双抓
+EXCLUDED_CODES = ("FC130050", "FC130060")
 
 
 def _valid(res) -> bool:
@@ -36,7 +38,11 @@ def xbrl_backlog(engine, client, data_root: str, settings, limit: int = 200) -> 
     """扫描待归档 XBRL 实例(XBRL_INSTANCE_ID 非空且 XBRL_PATH 空),
     下载→校验→归档→登记→回填。返回 stats dict:
     {"status": DONE|FAILED, "done": 归档数, "error": 摘要} — 中途异常批次
-    FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
+    FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。
+
+    排除 EXCLUDED_CODES(2026-12-20): 分红管线(FC130050/FC130060)的实例由
+    DividendPipeline 自抓自解析自归档(XBRL 优先双源), 此处重复归档会双倍
+    请求且无解析产出。"""
     if is_backed_off(engine, "xbrl_instance", ENDPOINTS["xbrl_view"]):  # 批次级退避让路
         return {"status": "SKIPPED_BACKOFF", "done": 0, "error": None}
     store = RawStore(data_root)
@@ -44,7 +50,8 @@ def xbrl_backlog(engine, client, data_root: str, settings, limit: int = 200) -> 
         rows = c.execute(sa.text(
             "SELECT UPLOAD_INFO_DETAIL_ID udid, XBRL_INSTANCE_ID iid, UPLOAD_DATE udate "
             "FROM eid_bulletin WHERE XBRL_INSTANCE_ID IS NOT NULL AND XBRL_PATH IS NULL "
-            "ORDER BY ID LIMIT :l"), {"l": limit}).mappings().all()
+            "AND REPORT_CODE NOT IN :excluded "
+            "ORDER BY ID LIMIT :l"), {"excluded": tuple(EXCLUDED_CODES), "l": limit}).mappings().all()
     if not rows:
         return {"status": "DONE", "done": 0, "error": None}
     with engine.begin() as c:
