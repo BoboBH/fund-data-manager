@@ -33,7 +33,16 @@ def main():
     p1 = sub.add_parser("bootstrap-funds")
     p1.add_argument("--dates", nargs="+", required=True,
                     help="快照日期 YYYY-MM-DD，如最近交易日与前一交易日")
-    p2 = sub.add_parser("nav-catchup"); p2.add_argument("--start", required=True); p2.add_argument("--end", required=True)
+    p1b = sub.add_parser("nav-daily",
+                         help="bootstrap-funds 的别名——每日净值主拉(快照端点 publicDailyReportData, "
+                              "单日全量 ~3.6 万行/122 页, T+1 拉取即全量)。窗口补漏端点(nav-catchup)多日"
+                              "窗口实证残缺(12-20), 日常全量勿用")
+    p1b.add_argument("--dates", nargs="+", required=True,
+                     help="快照日期 YYYY-MM-DD，可多个(通常 T-1 与 T-2 兜迟到披露)")
+    p2 = sub.add_parser("nav-catchup",
+                        help="净值区间补漏(nav_more 端点)——内部按【单日】循环(端点多日窗口实证 total "
+                             "缩水, 12-20)。每天 ~126 页全市场 ~3.7 万行, 约 14 分钟/日; 周末空日秒级跳过")
+    p2.add_argument("--start", required=True); p2.add_argument("--end", required=True)
     p3 = sub.add_parser("bulletin-daily"); p3.add_argument("--start", required=True); p3.add_argument("--end", required=True)
     p3.add_argument("--fund-code", default=None,
                     help="定向单基金代码(按基金处理), 如 110022; 缺省不过滤(全量)")
@@ -132,14 +141,34 @@ def main():
             ap.error(f"{flag} 无效日期 {d!r}，期望 YYYY-MM-DD")
     s, engine, client, store = make_runtime()
     log = get_logger()
-    if args.cmd == "bootstrap-funds":
+    if args.cmd in ("bootstrap-funds", "nav-daily"):
         from funddm.collectors.bootstrap import bootstrap_funds
         stats = bootstrap_funds(engine=engine, client=client, store=store, settings=s,
                                 dates=args.dates)
     elif args.cmd == "nav-catchup":
+        # nav_more 端点多日窗口实证 total 缩水(12-20: 7 日窗报 7,200 vs 实际 ~14 万),
+        # 单日窗口完全正常(total 准 + 300 行/页, 全市场 ~37k 行/126 页/日) →
+        # 在此按单日循环, 端点永远只见单日窗口。nav_daily(快照端点)页宽被钳 20 行/页
+        # 不可用, 已弃用于 NAV 场景。
         from funddm.collectors.nav_snapshot import NavSnapshotCollector
-        stats = NavSnapshotCollector(client=client, store=store, engine=engine, settings=s,
-                                     mode="catchup", start_date=args.start, end_date=args.end).run()
+        import datetime as _dt
+        _d0 = _dt.date.fromisoformat(args.start)
+        _d1 = _dt.date.fromisoformat(args.end)
+        stats = {"days": {}, "rows": 0, "status": "DONE", "error": None}
+        _d = _d0
+        while _d <= _d1:
+            _ds = _d.isoformat()
+            r = NavSnapshotCollector(client=client, store=store, engine=engine, settings=s,
+                                     mode="catchup", start_date=_ds, end_date=_ds).run()
+            stats["days"][_ds] = {"rows": r.get("rows"), "status": r.get("status"),
+                                  "error": r.get("error")}
+            stats["rows"] += r.get("rows", 0) or 0
+            if r.get("status") != "DONE":
+                stats["status"] = "FAILED"
+                stats["error"] = f"{_ds}: {r.get('error')}"
+                break
+            log.info("nav-catchup day %s done: rows=%s", _ds, r.get("rows"))
+            _d += _dt.timedelta(days=1)
     elif args.cmd == "bulletin-daily":
         from funddm.collectors.bulletin_index import BulletinIndexCollector
         stats = BulletinIndexCollector(client=client, store=store, engine=engine, settings=s,

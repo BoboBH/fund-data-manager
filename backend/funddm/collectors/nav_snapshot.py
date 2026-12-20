@@ -1,10 +1,21 @@
 """每日净值快照采集。domain=nav_snapshot。
 
 - snapshot 模式: 单日全量(publicDailyReportData), 入口 run_with_date(date)。
+  ★ 日常 NAV 主路径: 全市场单日 ~3.6 万行(~122 页), T+1 拉取即得全量。
 - catchup 模式: 区间补漏(getPublicFundJZInfoMore, 按 startDate/endDate 过滤)。
+  ★★ 2026-12-20 端点行为实证(重要):
+  · 多日窗口: iTotalDisplayRecords 严重缩水(7 日窗报 ~7,200 vs 实际 ~14 万;
+    周切片历史走查的"2025-01 边界"即假边界) → 数据残缺, 禁止直接用多日窗口;
+  · 单日窗口(start==end): 完全正常(total 准 + 300 行/页, ~3.7 万行/126 页/日)
+    —— 日常 NAV 主路径, CLI nav-catchup 已改为内部按单日循环;
+  · nav_daily(publicDailyReportData): 页宽被钳 20 行/页(300/20/mDataProp 变体
+    均无效), 1,890 页/日不可用 → NAV 场景弃用; 其 registry/info 副作用仍被
+    bootstrap-funds 用于宇宙引导。
 
 落地链路: raw-first 落盘(基类) → registry/info 骨架(首见去重) → eid_fund_nav 份额行
 (唯一键 EID_FUND_ID+CLASS_CODE+VALUATION_DATE, ODKU 幂等重放)。
+注意: fund_info 仅更新 SHORT_NAME 列、registry 不更新 TRACK_FLAG —— 快照重放
+不会覆盖 INFO_STATUS/富集列(费率/基准等由 gaiyao/backfill 流程专管)。
 """
 from __future__ import annotations
 import logging
@@ -31,6 +42,12 @@ class NavSnapshotCollector(PagedCollector):
                  start_date: str = "", end_date: str = "", **kw):
         super().__init__(*a, **kw)
         self.mode, self.date, self.start_date, self.end_date = mode, date, start_date, end_date
+        if mode == "catchup" and start_date and end_date and start_date != end_date:
+            # 2026-12-20 实证: 多日窗口端点 total 严重缩水 → 提前收尾数据残缺。
+            # 不硬禁(单日窄窗追迟到行仍有效), 但必须在日志留下使用信号。
+            log.warning("catchup 多日窗口(%s~%s)端点 total 实证缩水, 行数水位核验后才能 "
+                        "视为完整 — 全量补漏请改用 snapshot 模式逐日拉取",
+                        start_date, end_date)
         # relkey 目录: snapshot=单日 date; catchup=start__end 窗口目录 —— 窗口末日==快照日
         # 时二者同名会互相覆盖页面文件(回归: 2026-12-17 当天补漏页覆盖快照页), 故分离。
         self.relkey_date = (date if mode == "snapshot"
