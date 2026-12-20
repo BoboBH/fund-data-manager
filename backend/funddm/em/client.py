@@ -60,12 +60,16 @@ class EmClient:
         self.on_health = on_health
         self.log = logging.getLogger("funddm.em.client")
 
-    def get(self, path: str, params: dict | None = None,
-            headers: dict | None = None) -> EmFetchResult:
+    def get(self, path: str, params: dict | None = None, headers: dict | None = None,
+            health_endpoint: str | None = None) -> EmFetchResult:
         """GET 原始响应(任意状态码); 调用方负责结构校验。3 次尝试后 EmFetchError。
         headers: 调用方逐请求覆盖/追加头(如 lsjz 端点按基金 Referer), 与默认
-        HEADERS 合并(调用方优先), 不改变默认头行为。"""
+        HEADERS 合并(调用方优先), 不改变默认头行为。
+        health_endpoint: 健康簿记端点名(缺省 path)——同一端点多路径变体
+        (如 fhsp_<码>.html 逐基金路径)归一到常量键, 退避护栏 is_backed_off
+        按 ENDPOINT 精确匹配才能命中。"""
         url = self.base_url + path
+        endpoint = health_endpoint or path
         last_err = None
         req_headers = dict(HEADERS)
         req_headers.update(headers or {})
@@ -79,14 +83,14 @@ class EmClient:
                 self.log.warning("attempt %d network error %s %s", attempt + 1, path, last_err)
             else:
                 if resp.status_code not in RETRYABLE:
-                    self._health(path, resp.status_code < 400, f"HTTP {resp.status_code}")
+                    self._health(endpoint, resp.status_code < 400, f"HTTP {resp.status_code}")
                     return EmFetchResult(resp.content, resp.status_code,
                                          resp.headers.get("Content-Type", ""), url)
                 last_err = f"HTTP {resp.status_code}"
                 self.log.warning("attempt %d %s %s", attempt + 1, path, last_err)
             if attempt < 2:
                 self.retry_sleep(self.settings.backoff_base * (2 ** attempt))
-        self._health(path, False, last_err or "unknown")
+        self._health(endpoint, False, last_err or "unknown")
         raise EmFetchError(f"{path} failed after 3 attempts: {last_err}")
 
     def _health(self, endpoint: str, ok: bool, note: str):

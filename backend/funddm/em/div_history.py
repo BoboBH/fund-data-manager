@@ -42,14 +42,20 @@ def parse_div_history_html(content: bytes) -> dict:
     ValueError(fail-loud); 派现文本解析失败 → 该行跳过并计数。"""
     text = decode_body(content)
     m = _TITLE_RE.search(text)
-    fund_name = m.group(1).strip() if m else None
+    if not m:
+        # 静默 None 会经 ODKU 把既有行 FUND_NAME 反复刷回 NULL(与金额列同类缺陷), 炸页
+        raise ValueError("fhsp title unparseable (layout change?)")
+    fund_name = m.group(1).strip()
     i = text.find("comm cfxq")
     if i < 0:
         raise ValueError("fhsp body missing cfxq table (layout change?)")
-    seg = text[i:text.find("</table>", i)]
+    j = text.find("</table>", i)
+    if j < 0:
+        raise ValueError("fhsp cfxq table unterminated")
+    seg = text[i:j]
     rows = []
     skipped = 0
-    for tr in re.findall(r"<tr>(.*?)</tr>", seg, re.S):
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", seg, re.S):
         cells = [re.sub(r"<[^>]+>", "", c).strip()
                  for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
         if not cells or "暂无" in cells[0]:
@@ -133,7 +139,7 @@ class EmDivHistoryPipeline:
         """单基金: 一请求取全史 → EX_DATE 窗口过滤 → ODKU。失败上抛。
         单基金事务: raw 归档+目录登记 + 行 ODKU + 游标簿记(原子)。"""
         path = fhsp_path(code)
-        res = self.client.get(path)
+        res = self.client.get(path, health_endpoint="/fhsp")
         parsed = parse_div_history_html(res.content)
         rows = []
         for r in parsed["rows"]:

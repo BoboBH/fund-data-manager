@@ -5,6 +5,7 @@
 """
 import pathlib
 
+import pytest
 import sqlalchemy as sa
 from decimal import Decimal
 
@@ -52,13 +53,14 @@ class S:
 
 
 class FakeFhspClient:
-    """按路径内基金码返回预制页; 未备码即断言失败(单请求/基金, 无翻页可探)。"""
+    """按路径内基金码返回预制页; 未备码即断言失败(单请求/基金, 无翻页可探)。
+    签名与真 EmClient.get 对齐(health_endpoint 透传参数, fake 不记账)。"""
 
     def __init__(self, bodies):   # {code: bytes}
         self.bodies = bodies
         self.calls = []
 
-    def get(self, path, params=None):
+    def get(self, path, params=None, health_endpoint=None):
         code = path.split("_")[1].split(".")[0]
         self.calls.append((path, dict(params or {})))
         if code not in self.bodies:
@@ -146,15 +148,74 @@ def test_parse_skips_unparsable_amount_rows():
     assert dates == ["2099-02-01", "2099-06-01"]
 
 
+def test_parse_ignores_fhxq_split_table():
+    # cfxq 有 1 行分红; 同页 fhxq(拆分)表有 1 行 → 拆分绝不可混入(dt=9 语义)
+    page = (f"<html><head><title>哨兵己(ZZ9008)基金分红送配</title></head><body>"
+            f"<table class='w782 comm cfxq'><tbody><tr><td align='center'>2099年</td>"
+            f"<td align='center'>2099-01-10</td><td align='center'>2099-01-10</td>"
+            f"<td align='center'>每10份派现金0.1000元</td><td align='center'>2099-01-11</td></tr></tbody></table>"
+            f"<table class='w782 comm fhxq'><tbody><tr><td align='center'>2099年</td>"
+            f"<td align='center'>2099-02-01</td><td align='center'>份额折算</td>"
+            f"<td align='center'>1:1.5</td></tr></tbody></table></body></html>").encode("utf-8")
+    out = parse_div_history_html(page)
+    assert len(out["rows"]) == 1
+    assert out["rows"][0]["EX_DATE"].isoformat() == "2099-01-10"
+
+
+def test_parse_missing_cfxq_raises():
+    # 带合法 title(排除 title 先炸的干扰)→ ValueError 必来自 cfxq 表缺失
+    body = (b"<html><head><title>\xe5\x93\xa8\xe5\x85\xb5(ZZ9007)"
+            b"\xe5\x9f\xba\xe9\x87\x91\xe5\x88\x86\xe7\xba\xa2\xe9\x80\x81\xe9\x85\x8d"
+            b"</title></head><body>no table here</body></html>")
+    with pytest.raises(ValueError):
+        parse_div_history_html(body)
+
+
+def test_backoff_gate_skips(tmp_path):
+    # /fhsp 退避窗口内 → 整批 SKIPPED_BACKOFF, 零请求(fhsp 逐基金路径经
+    # health_endpoint='/fhsp' 归一, is_backed_off 按 ENDPOINT 精确匹配才可命中)
+    from datetime import datetime, timedelta
+
+    from sqlalchemy.dialects.mysql import insert
+
+    from funddm.db.models import t_endpoint_health
+
+    engine = get_engine()
+    _clean(engine)
+    _t0 = datetime.now().replace(microsecond=0) - timedelta(seconds=1)
+    _until = datetime.now() + timedelta(hours=1)
+    with engine.begin() as c:
+        c.execute(t_endpoint_health.delete().where(
+            t_endpoint_health.c.DOMAIN == "eastmoney",
+            t_endpoint_health.c.ENDPOINT == "/fhsp",
+            t_endpoint_health.c.TIME_ADD >= _t0))
+        c.execute(insert(t_endpoint_health).values(
+            DOMAIN="eastmoney", ENDPOINT="/fhsp", CONSECUTIVE_FAILURES=3,
+            BACKOFF_UNTIL=_until, TIME_ADD=_t0,
+            LAST_FAILURE_AT=_t0).on_duplicate_key_update(
+            CONSECUTIVE_FAILURES=3, BACKOFF_UNTIL=_until))
+    try:
+        stats = _mk(tmp_path, engine, {}).run(["ZZ9009"], start_date="2099-01-01",
+                                              end_date="2099-12-31")
+        assert stats["status"] == "SKIPPED_BACKOFF"
+        assert stats["requests"] == 0
+    finally:
+        with engine.begin() as c:
+            c.execute(t_endpoint_health.delete().where(
+                t_endpoint_health.c.DOMAIN == "eastmoney",
+                t_endpoint_health.c.ENDPOINT == "/fhsp",
+                t_endpoint_health.c.TIME_ADD >= _t0))
+
+
 def test_div_history_bad_code_isolated(tmp_path):
     engine = get_engine()
     _clean(engine)
 
     class Flaky(FakeFhspClient):
-        def get(self, path, params=None):
+        def get(self, path, params=None, health_endpoint=None):
             if "ZZ9005" in path:
                 raise RuntimeError("fake network failure")
-            return super().get(path, params)
+            return super().get(path, params, health_endpoint)
 
     bodies = {"ZZ9004": _page("ZZ9004", "哨兵丁", ROWS)}
     stats = EmDivHistoryPipeline(engine, Flaky(bodies), RawStore(str(tmp_path)), S
