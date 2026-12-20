@@ -57,8 +57,16 @@ class EmNavPipeline:
             if val_date is None:
                 raise ValueError("nav page1 missing showday[0]")
             total_pages = parsed["pages"]
+            # 标量守恒护栏: pages 应等于 ceil(record/PAGE_WIDTH)(±1 容忍边界),
+            # 防源端 pages 标量损坏时按狂大页数空翻
+            expected = -(-parsed["record"] // PAGE_WIDTH)
+            if total_pages not in (expected, expected + 1):
+                raise ValueError(
+                    f"nav pages scalar inconsistent: pages={total_pages}, "
+                    f"record={parsed['record']}, width={PAGE_WIDTH}")
             self._commit_page(1, params, res, parsed["rows"], showday, pull, val_date,
                               stats)
+            consec_fail = 0
             for page_no in range(2, total_pages + 1):
                 try:
                     params = build_nav_params(page_no, PAGE_WIDTH)
@@ -66,9 +74,15 @@ class EmNavPipeline:
                     parsed = parse_nav_body(res.content)
                     self._commit_page(page_no, params, res, parsed["rows"], showday,
                                       pull, val_date, stats)
+                    consec_fail = 0
                 except Exception:  # noqa: BLE001 — 页级隔离, 毒页记账后继续
                     stats["pages_failed"].append(page_no)
+                    consec_fail += 1
                     log.exception("nav page %d failed", page_no)
+                    if consec_fail >= 3:
+                        log.warning("nav %d consecutive page failures — abort remaining pages",
+                                    consec_fail)
+                        break
         except Exception as e:  # noqa: BLE001 — 整批收口(页1 失败/簿记失败)
             stats["status"] = "FAILED"
             stats["error"] = str(e)[:1000]

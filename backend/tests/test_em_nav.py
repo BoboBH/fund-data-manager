@@ -6,7 +6,6 @@ raw 路径/行清理都与真实运行(真实日期)无交集, 清理无 TIME_AD
 """
 import json
 import pathlib
-from datetime import datetime, timedelta
 
 import sqlalchemy as sa
 
@@ -21,7 +20,6 @@ BASE = "https://fund.eastmoney.com"
 FIXTURE_BYTES = pathlib.Path(__file__).parent.joinpath(
     "fixtures/em_nav_sample.txt").read_bytes()
 PULL_DATE = "2099-01-01"  # 哨兵批次日
-_T0 = datetime.now().replace(microsecond=0) - timedelta(seconds=1)
 
 # fixture 哨兵化: 真实基金码 → ZZ0001.. 段; pages 钳 2(fake client 两页翻完)
 _parsed = parse_nav_body(FIXTURE_BYTES)
@@ -143,3 +141,31 @@ def test_nav_page1_bad_body_aborts(tmp_path):
         n = c.execute(sa.text("SELECT COUNT(*) FROM em_fund_nav "
                               "WHERE PULL_DATE='2099-01-01'")).scalar()
     assert n == 0
+
+
+def test_nav_pages_scalar_corrupt_aborts(tmp_path):
+    engine = get_engine()
+    _clean(engine)
+    # record=3 → 期望 ceil(3/500)=1(容忍到2); pages=99 远超 → 护栏炸批
+    bad = ('var db={datas:' + json.dumps(_parsed["rows"], ensure_ascii=False)
+           + ',record:"3",pages:"99",curpage:"1",showday:["' + SHOWDAY[0]
+           + '","' + SHOWDAY[1] + '"]}').encode("utf-8")
+    stats = _mk(tmp_path, engine, {1: bad}).run(pull_date=PULL_DATE)
+    assert stats["status"] == "FAILED"
+    assert stats["rows"] == 0
+    assert "pages scalar inconsistent" in (stats["error"] or "")
+
+
+def test_nav_consecutive_fail_breaker(tmp_path):
+    engine = get_engine()
+    _clean(engine)
+    # 过守恒护栏的 6 页批次(record=2200 → ceil=5, pages=6=期望+1): 页2/3/4 三连毒页
+    # 熔断, 页5/6 不再尝试(无熔断则 calls=6)
+    deep = ('var db={datas:' + json.dumps(_parsed["rows"], ensure_ascii=False)
+            + ',record:"2200",pages:"6",curpage:"1",showday:["' + SHOWDAY[0]
+            + '","' + SHOWDAY[1] + '"]}').encode("utf-8")
+    pipe = _mk(tmp_path, engine, {1: deep}, fail_pages=(2, 3, 4))
+    stats = pipe.run(pull_date=PULL_DATE)
+    assert stats["status"] == "FAILED"
+    assert stats["pages_failed"] == [2, 3, 4]     # 3 连毒页熔断, 页5+不再取
+    assert len(pipe.client.calls) == 4            # 页1成功 + 页2/3/4尝试
