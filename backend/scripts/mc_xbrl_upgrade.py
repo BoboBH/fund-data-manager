@@ -54,7 +54,7 @@ for ws, we in WINDOWS:
 
 print('=== MC YEAR UPGRADE DONE ===', grand, flush=True)
 import pymysql
-conn = pymysql.connect(host='127.0.0.1', user='root', password='123456',
+conn = pymysql.connect(host='host.docker.internal', user='root', password='123456',
                        database='funddm', cursorclass=pymysql.cursors.DictCursor)
 cur = conn.cursor()
 cur.execute("SELECT COUNT(*) n, SUM(SOURCE_KIND='XBRL') x, SUM(CONFIDENCE='HIGH') h, "

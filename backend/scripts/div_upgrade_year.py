@@ -39,7 +39,7 @@ for ws, we in WINDOWS:
 
 print('=== DIV YEAR UPGRADE DONE ===', flush=True)
 import pymysql
-conn = pymysql.connect(host='127.0.0.1', user='root', password='123456',
+conn = pymysql.connect(host='host.docker.internal', user='root', password='123456',
                        database='funddm', cursorclass=pymysql.cursors.DictCursor)
 cur = conn.cursor()
 val = ('SHARE_NAV IS NOT NULL OR TOTAL_NAV IS NOT NULL OR ASSET_NAV IS NOT NULL '
