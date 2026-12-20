@@ -4,3 +4,5 @@ data/
 logs/
 *.pyc
 export/
+.claude/
+backend/scripts/__pycache__/
