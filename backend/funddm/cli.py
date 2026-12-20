@@ -269,8 +269,12 @@ def main():
             from funddm.em.div import em_div_backfill
             stats = em_div_backfill(engine, em, store, s, years=args.year)
         elif args.cmd == "em-nav-history":
-            from funddm.em.nav_history import em_nav_history
-            stats = em_nav_history(engine, em, store, s, codes=args.fund_code,
+            from funddm.em.nav_history import API_BASE, em_nav_history
+            # lsjz 在 api.fund.eastmoney.com 域——与默认 em 客户端(fund.eastmoney.com)
+            # 不同源, 须按主机另建客户端(2026-12-20 E2E 实证: 错域 404 HTML → 解析炸)
+            em_api = EmClient(s, LocalRateLimiter(s.min_interval, s.max_interval),
+                              on_health=_make_on_health(engine), base_url=API_BASE)
+            stats = em_nav_history(engine, em_api, store, s, codes=args.fund_code,
                                    start_date=args.start, end_date=args.end)
     log.info("%s result: %s", args.cmd, stats)
     print(stats)
