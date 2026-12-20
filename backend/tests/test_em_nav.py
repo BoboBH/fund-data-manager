@@ -87,16 +87,19 @@ def test_nav_run_upserts(tmp_path):
     stats = _mk(tmp_path, engine, {1: PAGE1, 2: PAGE_EMPTY}).run(pull_date=PULL_DATE)
     assert stats["status"] == "DONE", stats
     assert stats["requests"] == 2
-    assert stats["rows"] == 3
+    assert stats["rows"] == 3                            # stats 只计主行
     with engine.connect() as c:
         rows = c.execute(sa.text(
-            "SELECT FUND_CODE, VAL_DATE, PULL_DATE, UNIT_NAV, SUBS_STATUS "
+            "SELECT FUND_CODE, VAL_DATE, PULL_DATE, UNIT_NAV, SUBS_STATUS, PRE_UNIT_NAV "
             "FROM em_fund_nav WHERE PULL_DATE='2099-01-01'")).all()
-    assert {r[0] for r in rows} == set(SENTINEL_CODES)
-    by_code = {r[0]: r for r in rows}
-    assert str(by_code["ZZ0001"][1]) == SHOWDAY[0]       # VAL_DATE=批次 showday
-    assert str(by_code["ZZ0001"][2]) == PULL_DATE
-    assert all(r[3] is not None for r in rows)           # UNIT_NAV 全有值
+    main = {r[0]: r for r in rows if str(r[1]) == SHOWDAY[0]}   # 当日主行
+    prev = {r[0]: r for r in rows if str(r[1]) == SHOWDAY[1]}   # 前日列转行
+    assert set(main) == set(SENTINEL_CODES) == set(prev)        # 3 主 + 3 前, 两净值日齐
+    assert str(main["ZZ0001"][2]) == PULL_DATE
+    assert all(r[3] is not None for r in main)                  # 主行 UNIT_NAV 全有值
+    # 前日行: UNIT_NAV=主行 PRE_UNIT_NAV; 状态/前日列恒 NULL(源站无前日口径)
+    assert prev["ZZ0001"][3] == main["ZZ0001"][5]
+    assert all(r[4] is None and r[5] is None for r in prev.values())
 
 
 def test_nav_run_odku_idempotent(tmp_path):
@@ -111,7 +114,7 @@ def test_nav_run_odku_idempotent(tmp_path):
                               "WHERE PULL_DATE='2099-01-01'")).scalar()
         ncat = c.execute(sa.text("SELECT COUNT(*) FROM eid_raw_fetch_catalog "
                                  "WHERE RAW_PATH LIKE '%/nav/2099-01-01/%'")).scalar()
-    assert n == 3
+    assert n == 6   # 3 主行 + 3 前日行, 双 run ODKU 不增殖
     assert ncat == 2  # 两页各一行
 
 
@@ -127,7 +130,7 @@ def test_nav_page2_fail_isolated(tmp_path):
         err = c.execute(sa.text("SELECT ERROR_MSG FROM eid_crawl_batch "
                                 "WHERE DOMAIN='em_nav_pipeline' "
                                 "AND SCOPE_JSON LIKE '%2099-01-01%'")).scalar()
-    assert n == 3            # 页1已入库不回滚
+    assert n == 6            # 页1已入库不回滚(3 主行 + 3 前日行)
     assert err and "pages failed" in err
 
 

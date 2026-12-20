@@ -115,6 +115,8 @@ CREATE TABLE `em_fund_div` (
 
 幂等语义：ODKU（`insert_rows` 现成通道），同键重跑更新业务列不重复产行。
 
+**前日列转行（2026-12-20 用户批准的补充）**：每次拉取物化 showday 两个净值日——主行（含当日状态列）+ 前日行（仅 UNIT/ACC 数值，状态列 NULL，受限 ODKU 列集防覆盖既有行）；接口无更早历史，更早需 lsjz 定向回填或 EID nav-catchup（另体系）。
+
 ## 4. 模块设计
 
 ```

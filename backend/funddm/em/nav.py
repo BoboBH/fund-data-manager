@@ -2,6 +2,8 @@
 
 列表接口 Fund_JJJZ_Data.aspx?t=1&lx=0 只给"当前快照"(全市场 ~2.6 万行,
 页宽 500 实证可用 = 53 页), 历史靠每日跑自然累积(惯例 T+1 晚间跑)。
+2026-12-20 设计补录: 每次拉取落 showday 两个净值日——当日主行 + 前日行
+(仅 UNIT/ACC 数值, 受限 ODKU 列集), 列转行物化多一日历史。
 净值日期为批次级 showday(QDII 类迟披露基金实际估值日滞后 1-2 天, 用户确认
 接受批次日归属, 表注释已注明)。页级独立事务(raw 登记+行 ODKU), 页1 失败
 整批中止(showday 未知无法继续), 页2+ 失败隔离继续; 批次终态 FAILED 时
@@ -56,6 +58,7 @@ class EmNavPipeline:
             val_date = parse_date(showday[0])
             if val_date is None:
                 raise ValueError("nav page1 missing showday[0]")
+            prev_date = parse_date(showday[1])  # 前日净值日(列转行物化用; 可 None)
             total_pages = parsed["pages"]
             # 标量守恒护栏: pages 应等于 ceil(record/PAGE_WIDTH)(±1 容忍边界),
             # 防源端 pages 标量损坏时按狂大页数空翻
@@ -65,7 +68,7 @@ class EmNavPipeline:
                     f"nav pages scalar inconsistent: pages={total_pages}, "
                     f"record={parsed['record']}, width={PAGE_WIDTH}")
             self._commit_page(1, params, res, parsed["rows"], showday, pull, val_date,
-                              stats)
+                              prev_date, stats)
             consec_fail = 0
             for page_no in range(2, total_pages + 1):
                 try:
@@ -73,7 +76,7 @@ class EmNavPipeline:
                     res = self.client.get(NAV_PATH, params)
                     parsed = parse_nav_body(res.content)
                     self._commit_page(page_no, params, res, parsed["rows"], showday,
-                                      pull, val_date, stats)
+                                      pull, val_date, prev_date, stats)
                     consec_fail = 0
                 except Exception:  # noqa: BLE001 — 页级隔离, 毒页记账后继续
                     stats["pages_failed"].append(page_no)
@@ -101,14 +104,27 @@ class EmNavPipeline:
         return stats
 
     def _commit_page(self, page_no, params, res, src_rows, showday, pull, val_date,
-                     stats) -> None:
-        """单页事务: raw 归档+目录登记 + 行 ODKU + 游标簿记(原子)。"""
+                     prev_date, stats) -> None:
+        """单页事务: raw 归档+目录登记 + 行 ODKU(当日主行+前日行) + 游标簿记(原子)。"""
         rows = [map_nav_row(r, showday, pull) for r in src_rows]
         with self.engine.begin() as conn:
             register_page(conn, self.store, self.batch_id, DOMAIN, NAV_PATH, params,
                           res, data_date=val_date,
                           relkey=f"nav/{pull.isoformat()}/p{page_no:03d}.txt")
             insert_rows(conn, t_em_fund_nav, rows, NAV_UPDATES)
+            # 前日列转行(设计补录 2026-12-20): 每次拉取落 2 个净值日。前日行用
+            # 受限 ODKU 列集(仅 UNIT/ACC/FUND_NAME)——不得触碰既有行的 PRE_*/状态列,
+            # 否则次日 prev 发射会清掉主行的前日数据; 状态列源站无前日口径, 恒 NULL。
+            if prev_date is not None:
+                prev_rows = [
+                    {"FUND_CODE": r["FUND_CODE"], "FUND_NAME": r["FUND_NAME"],
+                     "UNIT_NAV": r["PRE_UNIT_NAV"], "ACC_NAV": r["PRE_ACC_NAV"],
+                     "PRE_UNIT_NAV": None, "PRE_ACC_NAV": None,
+                     "SUBS_STATUS": None, "REDEEM_STATUS": None,
+                     "VAL_DATE": prev_date, "PULL_DATE": pull}
+                    for r in rows if r["PRE_UNIT_NAV"] is not None]
+                insert_rows(conn, t_em_fund_nav, prev_rows,
+                            ["FUND_NAME", "UNIT_NAV", "ACC_NAV"])
             update_batch_cursor(conn, self.batch_id, {"page": page_no},
                                 stats["rows"] + len(rows), stats["requests"] + 1)
         stats["rows"] += len(rows)
