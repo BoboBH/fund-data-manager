@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>fund-data-manager 项目全景 — 数据源 · 数据类型 · 处理流程 · 表体系（2026-12-20）</title>
+<style>
+  :root {
+    --ink: #1c2733; --sub: #5a6a7a; --line: #d9e1e8; --bg: #f6f8fa;
+    --blue: #2f6fa3; --green: #2e8b57; --amber: #b8860b; --red: #b03a2e;
+    --violet: #6a4ce2; --gray: #5a6a7a; --card: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: var(--bg); color: var(--ink);
+         font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+         font-size: 14px; line-height: 1.65; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 36px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 15px; margin: 20px 0 8px; color: var(--blue); }
+  .meta { color: var(--sub); font-size: 12.5px; margin-bottom: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+          padding: 16px 20px; margin: 14px 0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .kpi .num { font-size: 25px; font-weight: 700; color: var(--blue); }
+  .kpi .lab { color: var(--sub); font-size: 12.5px; }
+  .kpi.good .num { color: var(--green); } .kpi.warn .num { color: var(--amber); }
+  table { border-collapse: collapse; width: 100%; background: var(--card); font-size: 13px; }
+  th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: #eef3f7; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .bar { height: 11px; border-radius: 6px; background: #e8eef3; overflow: hidden; min-width: 60px; }
+  .bar > i { display: block; height: 100%; border-radius: 6px; }
+  .b-green > i { background: var(--green); } .b-blue > i { background: var(--blue); }
+  .b-violet > i { background: var(--violet); } .b-amber > i { background: var(--amber); }
+  .b-gray > i { background: #9fb0bf; }
+  .tag { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+  .t-green { background: #e3f2e9; color: var(--green); } .t-blue { background: #e6eef5; color: var(--blue); }
+  .t-amber { background: #f5ecd7; color: var(--amber); } .t-violet { background: #ece7f9; color: var(--violet); }
+  .t-gray { background: #e8ecef; color: var(--sub); }
+  code { background: #eef2f5; padding: 1px 5px; border-radius: 4px; font-size: 12.5px;
+         font-family: Consolas, "Courier New", monospace; }
+  .figure { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .figure svg { width: 100%; height: auto; display: block; }
+  .figcap { text-align: center; color: var(--sub); font-size: 12.5px; padding: 6px 0 2px; }
+  .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .cols2 { grid-template-columns: 1fr; } }
+  .small { font-size: 12.5px; color: var(--sub); }
+  ul { margin: 6px 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  .box { fill: #eef3f8; stroke: var(--blue); stroke-width: 1.3; }
+  .box-em { fill: #e9f4ec; stroke: var(--green); stroke-width: 1.3; }
+  .box-pim { fill: #ece7f9; stroke: var(--violet); stroke-width: 1.3; }
+  .box-infra { fill: #f0f2f4; stroke: #9fb0bf; stroke-width: 1.3; }
+  .box-dep { fill: #fdf6e3; stroke: var(--amber); stroke-width: 1.3; }
+  .ftxt { font-size: 13px; fill: var(--ink); font-weight: 600; }
+  .fsub { font-size: 11px; fill: var(--sub); }
+  .fh { font-size: 14px; fill: var(--ink); font-weight: 700; }
+  .arr { stroke: #8aa0b4; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+  .arrd { stroke-dasharray: 5 4; }
+  .legend span { margin-right: 14px; font-size: 12.5px; color: var(--sub); }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>fund-data-manager 项目全景</h1>
+<div class="meta">公募基金多源数据采集与治理平台 · 数据截至 2026-12-20 20:30（dev 库实测）· 代码基线 main@3a3ac1e · 本文档所有数字均为库表/文件系统实测值</div>
+
+<!-- ======== KPI ======== -->
+<div class="cards">
+  <div class="kpi"><div class="num">3</div><div class="lab">数据源<br>EID / 天天基金 / PIMCO</div></div>
+  <div class="kpi"><div class="num">23</div><div class="lab">数据表（dev 库实况）<br>eid_* 17 · em_* 2 · pimco_* 2 · 基础 2</div></div>
+  <div class="kpi"><div class="num">24</div><div class="lab">采集命令<br>EID 19 · EM 5</div></div>
+  <div class="kpi good"><div class="num">26,750 件</div><div class="lab">原始档案（Raw Zone）<br>4.1 GB · 字节级原样落盘</div></div>
+  <div class="kpi good"><div class="num">51,893</div><div class="lab">EM 净值行<br>26,294 基金快照 + 两日 + 定向历史</div></div>
+  <div class="kpi good"><div class="num">6,663</div><div class="lab">EM 分红事件<br>2026 全市场回补 + 000032 全史</div></div>
+</div>
+
+<!-- ======== 1. 项目定位 ======== -->
+<h2>1. 项目定位</h2>
+<div class="card">
+  <p style="margin:4px 0"><b>fund-data-manager</b> 是一个公募基金<b>多源数据采集与治理平台</b>：从证监会基金电子披露网（EID）、天天基金网（EastMoney）、PIMCO 官网三个来源采集原始数据，以 <b>raw-first</b>（字节级原样落盘）方式归档，解析后按「源前缀镜像表」落地（eid_* / em_* / pimco_*），再经幂等加工派生份额主档、经理主档等治理层表，最终通过 <b>CLI / 任务控制 API / AI 调度技能</b>三种入口对外提供服务。</p>
+  <p class="small" style="margin:4px 0">三条工程主轴：① <b>可回放</b>——任何落地行都能由原始档案重跑重建；② <b>幂等</b>——所有写入走唯一键 ODKU，重跑不增殖不重复；③ <b>限流</b>——所有外呼统一经 4.5~7.5 秒随机间隔限速器，避免触发源站反爬。</p>
+</div>
+
+<!-- ======== 2. 全景架构 ======== -->
+<h2>2. 全景架构</h2>
+<div class="legend" style="margin-bottom:6px">
+  <span><span class="sw" style="background:#e6eef5;border:1px solid var(--blue)"></span>EID（证监会披露网）</span>
+  <span><span class="sw" style="background:#e9f4ec;border:1px solid var(--green)"></span>EM（天天基金网）</span>
+  <span><span class="sw" style="background:#ece7f9;border:1px solid var(--violet)"></span>PIMCO（海外试验）</span>
+  <span><span class="sw" style="background:#f0f2f4;border:1px solid #9fb0bf"></span>基础设施</span>
+  <span><span class="sw" style="background:#fdf6e3;border:1px solid var(--amber)"></span>部署 / 消费</span>
+</div>
+<div class="figure">
+<svg viewBox="0 0 980 430" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8aa0b4"/>
+    </marker>
+  </defs>
+  <!-- 列标题 -->
+  <text x="80" y="24" class="fh">① 数据源</text>
+  <text x="300" y="24" class="fh">② 采集层</text>
+  <text x="505" y="24" class="fh">③ Raw 档案</text>
+  <text x="690" y="24" class="fh">④ 镜像表</text>
+  <text x="865" y="24" class="fh">⑤ 加工 · 消费</text>
+
+  <!-- 数据源 -->
+  <rect x="14" y="46" width="150" height="86" rx="8" class="box"/>
+  <text x="89" y="70" text-anchor="middle" class="ftxt">EID 证监会披露网</text>
+  <text x="89" y="88" text-anchor="middle" class="fsub">公告索引 / XBRL / PDF</text>
+  <text x="89" y="103" text-anchor="middle" class="fsub">净值快照 / 概要 / 事件</text>
+  <text x="89" y="118" text-anchor="middle" class="fsub">eid.csrc.gov.cn</text>
+
+  <rect x="14" y="146" width="150" height="102" rx="8" class="box-em"/>
+  <text x="89" y="170" text-anchor="middle" class="ftxt">天天基金网</text>
+  <text x="89" y="188" text-anchor="middle" class="fsub">全市场净值快照（日）</text>
+  <text x="89" y="203" text-anchor="middle" class="fsub">分红事件（年窗）</text>
+  <text x="89" y="218" text-anchor="middle" class="fsub">逐基金历史净值/分红</text>
+  <text x="89" y="236" text-anchor="middle" class="fsub">fund/api/fundf10 三个域名</text>
+
+  <rect x="14" y="262" width="150" height="56" rx="8" class="box-pim"/>
+  <text x="89" y="286" text-anchor="middle" class="ftxt">PIMCO 官网 API</text>
+  <text x="89" y="304" text-anchor="middle" class="fsub">海外产品试验（HK/US）</text>
+
+  <rect x="14" y="332" width="150" height="66" rx="8" class="box-infra"/>
+  <text x="89" y="356" text-anchor="middle" class="ftxt">MySQL dev 库</text>
+  <text x="89" y="374" text-anchor="middle" class="fsub">funddm · 23 表</text>
+  <text x="89" y="389" text-anchor="middle" class="fsub">InnoDB / utf8mb4</text>
+
+  <!-- 采集层 -->
+  <rect x="228" y="46" width="160" height="180" rx="8" class="box"/>
+  <text x="308" y="70" text-anchor="middle" class="ftxt">采集客户端</text>
+  <text x="308" y="90" text-anchor="middle" class="fsub">LocalRateLimiter 限流</text>
+  <text x="308" y="105" text-anchor="middle" class="fsub">4.5~7.5s/请求（全源）</text>
+  <text x="308" y="122" text-anchor="middle" class="fsub">重试（429/5xx/网络错）</text>
+  <text x="308" y="139" text-anchor="middle" class="fsub">健康簿记 + 退避梯度</text>
+  <text x="308" y="158" text-anchor="middle" class="fsub">结构校验 fail-loud</text>
+  <text x="308" y="178" text-anchor="middle" class="fsub">命令入口：CLI 24 条</text>
+  <text x="308" y="196" text-anchor="middle" class="fsub">（funddm.cli 子命令）</text>
+
+  <rect x="228" y="246" width="160" height="76" rx="8" class="box-infra"/>
+  <text x="308" y="270" text-anchor="middle" class="ftxt">台账三本</text>
+  <text x="308" y="288" text-anchor="middle" class="fsub">eid_raw_fetch_catalog</text>
+  <text x="308" y="303" text-anchor="middle" class="fsub">eid_crawl_batch</text>
+  <text x="308" y="318" text-anchor="middle" class="fsub">eid_process_log（防重）</text>
+
+  <!-- Raw -->
+  <rect x="432" y="46" width="160" height="130" rx="8" class="box-infra"/>
+  <text x="512" y="70" text-anchor="middle" class="ftxt">Raw Zone 落盘</text>
+  <text x="512" y="90" text-anchor="middle" class="fsub">backend/data/raw/</text>
+  <text x="512" y="107" text-anchor="middle" class="fsub">26,750 件 · 4.1 GB</text>
+  <text x="512" y="124" text-anchor="middle" class="fsub">字节级原样 + meta.json</text>
+  <text x="512" y="141" text-anchor="middle" class="fsub">可回放：删表不丢原始数据</text>
+  <rect x="432" y="196" width="160" height="66" rx="8" class="box-infra"/>
+  <text x="512" y="220" text-anchor="middle" class="fsub">目录登记（幂等键）</text>
+  <text x="512" y="236" text-anchor="middle" class="fsub">raw_fetch_catalog 9,831 行</text>
+  <text x="512" y="252" text-anchor="middle" class="fsub">crawl_batch 40 批次</text>
+
+  <!-- 镜像表 -->
+  <rect x="636" y="46" width="150" height="86" rx="8" class="box"/>
+  <text x="711" y="68" text-anchor="middle" class="ftxt">eid_* 17 表</text>
+  <text x="711" y="85" text-anchor="middle" class="fsub">净值 669,092 · 公告 60,028</text>
+  <text x="711" y="100" text-anchor="middle" class="fsub">事件 / 主档 / 台账</text>
+  <text x="711" y="118" text-anchor="middle" class="fsub">alembic 0001~0013</text>
+
+  <rect x="636" y="146" width="150" height="70" rx="8" class="box-em"/>
+  <text x="711" y="168" text-anchor="middle" class="ftxt">em_* 2 表</text>
+  <text x="711" y="186" text-anchor="middle" class="fsub">em_fund_nav 51,893</text>
+  <text x="711" y="201" text-anchor="middle" class="fsub">em_fund_div 6,663</text>
+
+  <rect x="636" y="230" width="150" height="56" rx="8" class="box-pim"/>
+  <text x="711" y="252" text-anchor="middle" class="ftxt">pimco_* 2 表</text>
+  <text x="711" y="270" text-anchor="middle" class="fsub">试验：151 fund / 731 份额</text>
+
+  <!-- 加工/消费 -->
+  <rect x="830" y="46" width="140" height="150" rx="8" class="box"/>
+  <text x="900" y="68" text-anchor="middle" class="ftxt">加工派生</text>
+  <text x="900" y="88" text-anchor="middle" class="fsub">份额主档 30,858</text>
+  <text x="900" y="103" text-anchor="middle" class="fsub">经理变更解析 3,983</text>
+  <text x="900" y="118" text-anchor="middle" class="fsub">申赎/费率富化</text>
+  <text x="900" y="133" text-anchor="middle" class="fsub">概要（基准/投资文本）</text>
+  <text x="900" y="152" text-anchor="middle" class="fsub">未来：仓库层 fund_*</text>
+
+  <rect x="830" y="216" width="140" height="128" rx="8" class="box-dep"/>
+  <text x="900" y="238" text-anchor="middle" class="ftxt">消费入口</text>
+  <text x="900" y="257" text-anchor="middle" class="fsub">CLI（人工/定时）</text>
+  <text x="900" y="272" text-anchor="middle" class="fsub">任务 API :8100</text>
+  <text x="900" y="287" text-anchor="middle" class="fsub">（全局单飞行）</text>
+  <text x="900" y="302" text-anchor="middle" class="fsub">funddm-task-dispatch</text>
+  <text x="900" y="317" text-anchor="middle" class="fsub">AI 调度技能</text>
+  <text x="900" y="334" text-anchor="middle" class="fsub">docker 容器 funddm-api</text>
+
+  <!-- 箭头 -->
+  <path class="arr" d="M164,89 L228,110"/>
+  <path class="arr" d="M164,197 L228,150"/>
+  <path class="arr" d="M164,290 L228,262"/>
+  <path class="arr" d="M388,120 L432,100"/>
+  <path class="arr" d="M388,280 L432,240" class="arr"/>
+  <path class="arr arrd" d="M592,110 L636,89"/>
+  <path class="arr arrd" d="M592,230 L636,181"/>
+  <path class="arr arrd" d="M786,89 L830,100"/>
+  <path class="arr" d="M711,286 L711,300"/>
+  <text x="614" y="98" class="fsub">解析+ODKU</text>
+  <text x="600" y="222" class="fsub">解析入库</text>
+  <text x="800" y="90" class="fsub">加工</text>
+  <path class="arr" d="M900,196 L900,216"/>
+</svg>
+<div class="figcap">图 1 · 项目全景：三源 → 限流采集 → raw-first 归档 → 镜像表 → 加工派生 → 消费入口（虚线=解析入库）</div>
+</div>
+
+<!-- ======== 3. 数据源 ======== -->
+<h2>3. 数据源</h2>
+
+<div class="card">
+  <h3 style="margin-top:0">3.1 EID — 证监会基金电子信息披露网（eid.csrc.gov.cn）<span class="tag t-blue" style="margin-left:8px">主源</span></h3>
+  <p style="margin:4px 0">公募基金<b>法定信息披露</b>渠道：公告索引（30+ 类型码：分红/经理变更/申赎/费率/概要等）、公告 PDF 与 XBRL 结构化件、每日净值快照、基金/公司/经理名录。覆盖 2025-01 起净值、2025-05 起公告。</p>
+  <ul class="small">
+    <li><b>关键实证约束</b>：nav_more 端点多日窗口 total 缩水 → 必须按单日循环；nav_daily 快照页宽被钳 20 行/页（NAV 场景弃用）；XBRL 解析需实例名映射；公告 PDF 下载走单参数接口。</li>
+    <li><b>对应命令（19 条）</b>：bootstrap-funds / nav-daily / nav-catchup / bulletin-daily / pdf-backlog / xbrl-backlog / fund-info-backfill / events-parse / weekly-dict / shareclass-refresh / manager-info-refresh / company-refresh / shareclass-enrich / gaiyao-refresh / fund-info-pipeline / gaiyao-pipeline / dividend-pipeline / manager-change-pipeline / subs-pipeline。</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">3.2 天天基金网（fund.eastmoney.com）<span class="tag t-green" style="margin-left:8px">2026-12-20 新接入</span></h3>
+  <p style="margin:4px 0">面向<b>全市场场外基金</b>的日度净值与分红事件源，与 EID 的披露口径互补：EID 靠公告解析（T+n、结构化程度依赖文档），天天基金直接给<b>结构化数值</b>（快照当日可得）。</p>
+  <table>
+    <tr><th>主机域</th><th>端点</th><th>能力</th><th>命令</th><th>关键实证</th></tr>
+    <tr><td>fund.eastmoney.com</td><td><code>/Data/Fund_JJJZ_Data.aspx?t=1&lx=0</code></td><td>全市场净值快照（26,294 基金，页宽 500）</td><td>em-nav-daily</td><td>无逐基金日期（仅批次级 showday）；dt 参数服务端忽略（固定值保幂等）</td></tr>
+    <tr><td>fund.eastmoney.com</td><td><code>/Data/funddataIndex_Interface.aspx?dt=8</code></td><td>全市场分红事件（100 行/页固定，按年过滤，除息日降序）</td><td>em-div-daily / em-div-backfill</td><td>每份口径；页宽参数无效（返回空）；2026 年 67 页</td></tr>
+    <tr><td>api.fund.eastmoney.com</td><td><code>/f10/lsjz</code></td><td>逐基金历史净值（20 行/页服务端钳制，逐行真实日期+当日申赎状态）</td><td>em-nav-history</td><td>Referer 必带（缺失 ErrCode=-999）；成本 ≈80 秒/基金/年</td></tr>
+    <tr><td>fundf10.eastmoney.com</td><td><code>/fhsp_&lt;码&gt;.html</code></td><td>逐基金历史分红（静态页单请求全史，每10份口径）</td><td>em-div-history</td><td>无分页；无分红基金渲染"暂无分红信息"；金额需 ÷10 换算</td></tr>
+  </table>
+  <p class="small">已排除死路（实证）：F10DataApi.aspx 弃用空返回；datacenter 各候选报表名不存在（无"按日期取全市场"公开接口）；lsjz 分红标记不全（000032 四笔仅标一笔）。</p>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">3.3 PIMCO（fundexp-ui.pimco.com）<span class="tag t-violet" style="margin-left:8px">海外试验</span></h3>
+  <p style="margin:4px 0">PIMCO 产品查询底层 API（HK/US 两市场），落地 <code>pimco_fund_info</code>（151）/ <code>pimco_shareclass_info</code>（731），含浏览器画像请求头与 SEC_ID 试发号。单脚本 <code>scripts/pimco_trial.py</code>，两级数据校验，ODKU 幂等可定时执行。</p>
+</div>
+
+<!-- ======== 4. 数据类型与表分类 ======== -->
+<h2>4. 数据类型与表分类</h2>
+<p class="small">命名即分类：<b>源前缀</b>（eid_ / em_ / pimco_）标识来源体系，<b>表内不混源</b>；每表必有唯一键（ODKU 幂等基础）、行审计双时间戳（TIME_ADD / TIME_UPDATE）、逐列中文 COMMENT。schema 变更必须走 alembic 迁移，且与 models.py 镜像受一致性测试锁定。</p>
+
+<div class="figure">
+<svg viewBox="0 0 980 300" xmlns="http://www.w3.org/2000/svg">
+  <rect x="10" y="14" width="470" height="270" rx="10" fill="#fbfdff" stroke="var(--blue)" stroke-width="1.2"/>
+  <text x="245" y="38" text-anchor="middle" class="fh">EID 域（17 表）— 披露口径</text>
+  <text x="24" y="64" class="ftxt">簿记层（4）</text>
+  <text x="24" y="82" class="fsub">eid_raw_fetch_catalog 9,831 · eid_crawl_batch 40 · eid_endpoint_health 22 · eid_process_log 941</text>
+  <text x="24" y="108" class="ftxt">镜像业务（8）</text>
+  <text x="24" y="126" class="fsub">eid_fund_registry 15,713 · eid_fund_info 15,713 · eid_fund_nav 669,092</text>
+  <text x="24" y="141" class="fsub">eid_bulletin 60,028 · eid_event_dividend 4,106 · eid_event_fee 69</text>
+  <text x="24" y="156" class="fsub">eid_event_manager 104 · eid_event_split 0</text>
+  <text x="24" y="182" class="ftxt">公告解析落地（3）</text>
+  <text x="24" y="200" class="fsub">eid_fund_manager_change_ann 3,983 · eid_fund_subs_ann 0 · （XBRL 双源）</text>
+  <text x="24" y="226" class="ftxt">治理主档（2）</text>
+  <text x="24" y="244" class="fsub">eid_fund_shareclass_info 30,858 · eid_fund_manager_info · eid_fund_mgmt_company 150</text>
+
+  <rect x="500" y="14" width="230" height="126" rx="10" fill="#f9fcf9" stroke="var(--green)" stroke-width="1.2"/>
+  <text x="615" y="38" text-anchor="middle" class="fh">EM 域（2 表）— 行情口径</text>
+  <text x="514" y="64" class="ftxt">em_fund_nav 51,893</text>
+  <text x="514" y="82" class="fsub">UK(基金,批次净值日) · 快照+前日转行+定向历史</text>
+  <text x="514" y="100" class="ftxt">em_fund_div 6,663</text>
+  <text x="514" y="118" class="fsub">UK(基金,除息日) · dt=8 全市场 + fhsp 逐基金</text>
+
+  <rect x="500" y="158" width="230" height="60" rx="10" fill="#faf9fe" stroke="var(--violet)" stroke-width="1.2"/>
+  <text x="615" y="182" text-anchor="middle" class="fh">PIMCO 域（2 表）</text>
+  <text x="514" y="204" class="fsub">pimco_fund_info 151 · pimco_shareclass_info 731</text>
+
+  <rect x="500" y="236" width="470" height="48" rx="10" fill="#f7f8f9" stroke="#9fb0bf" stroke-width="1.2"/>
+  <text x="514" y="256" class="ftxt">基础与部署</text>
+  <text x="514" y="274" class="fsub">alembic_version（迁移游标）· t_task_run 6（任务 API 运行台账，部署 v1）</text>
+</svg>
+<div class="figcap">图 2 · 表体系分域（数字为 dev 库实况行数，2026-12-20 20:30）</div>
+</div>
+
+<h3>表明细（23 张）</h3>
+<table>
+  <tr><th>域</th><th>表</th><th>职责</th><th>唯一键（ODKU 幂等键）</th><th class="num">行数</th></tr>
+  <tr><td rowspan="4" class="t-blue"><b>簿记</b></td><td><code>eid_raw_fetch_catalog</code></td><td>原始件目录：每次请求一行（URL/参数/SHA256/落盘路径）</td><td>DOMAIN+PARAM_SHA256+BATCH_ID</td><td class="num">9,831</td></tr>
+  <tr><td><code>eid_crawl_batch</code></td><td>采集批次：scope 指纹 + 游标 + 终态（RUNNING/DONE/FAILED）</td><td>BATCH_ID；(DOMAIN,SCOPE_SHA256)</td><td class="num">40</td></tr>
+  <tr><td><code>eid_endpoint_health</code></td><td>端点健康：连败计数 → 30s/5m/30m 退避梯度</td><td>DOMAIN+ENDPOINT</td><td class="num">22</td></tr>
+  <tr><td><code>eid_process_log</code></td><td>处理台账：DONE 不再处理 / FAILED 下轮重试（文档 pipeline 防重）</td><td>PROCESS_TYPE+TARGET_ID</td><td class="num">941</td></tr>
+  <tr><td rowspan="8" class="t-blue"><b>EID 镜像</b></td><td><code>eid_fund_registry</code></td><td>基金名录（采集宇宙，TRACK_FLAG 跟踪标记）</td><td>EID_FUND_ID</td><td class="num">15,713</td></tr>
+  <tr><td><code>eid_fund_info</code></td><td>基金档案（类型/费率/经理/概要富化列）</td><td>EID_FUND_ID</td><td class="num">15,713</td></tr>
+  <tr><td><code>eid_fund_nav</code></td><td>份额级净值（单位/累计/复权）</td><td>EID_FUND_ID+CLASS_CODE+VALUATION_DATE</td><td class="num">669,092</td></tr>
+  <tr><td><code>eid_bulletin</code></td><td>公告索引（类型码/PDF/XBRL 路径）</td><td>UPLOAD_INFO_DETAIL_ID</td><td class="num">60,028</td></tr>
+  <tr><td><code>eid_event_dividend</code></td><td>分红事件（公告解析+XBRL 双源）</td><td>SOURCE_TYPE+公告+EID_FUND_ID+EX_DATE+FUND_CODE</td><td class="num">4,106</td></tr>
+  <tr><td><code>eid_event_fee</code> / <code>eid_event_manager</code> / <code>eid_event_split</code></td><td>费率/经理/拆分事件（公告解析）</td><td>公告+类型组合键</td><td class="num">69 / 104 / 0</td></tr>
+  <tr><td><code>eid_fund_manager_change_ann</code></td><td>经理变更公告解析（PDF+XBRL 双源，三列模型）</td><td>ANNOUNCE_DETAIL_ID+FUND_CODE</td><td class="num">3,983</td></tr>
+  <tr><td><code>eid_fund_subs_ann</code></td><td>申赎状态公告落地（开放/暂停/恢复）</td><td>ANNOUNCE_DETAIL_ID+FUND_CODE</td><td class="num">0</td></tr>
+  <tr><td rowspan="2" class="t-blue"><b>治理主档</b></td><td><code>eid_fund_shareclass_info</code></td><td>份额主档（自 nav 原始件重建 + 申赎/费率富化）</td><td>CODE</td><td class="num">30,858</td></tr>
+  <tr><td><code>eid_fund_manager_info</code> / <code>eid_fund_mgmt_company</code></td><td>经理人员主档 / 管理公司名录</td><td>NAME / COMPANY_CODE</td><td class="num">1 / 150</td></tr>
+  <tr><td rowspan="2" class="t-green"><b>EM</b></td><td><code>em_fund_nav</code></td><td>天天基金场外净值日表（全市场快照镜像+前日转行+定向历史；VAL_DATE=源批次日）</td><td>FUND_CODE+VAL_DATE</td><td class="num">51,893</td></tr>
+  <tr><td><code>em_fund_div</code></td><td>天天基金分红事件（dt=8 全市场 + fhsp 逐基金全史；每份口径）</td><td>FUND_CODE+EX_DATE</td><td class="num">6,663</td></tr>
+  <tr><td rowspan="2" class="t-violet"><b>PIMCO</b></td><td><code>pimco_fund_info</code> / <code>pimco_shareclass_info</code></td><td>海外产品试验（fund/份额两级，SOURCE_MARKET 标签）</td><td>(市场,全名) / (市场,CUSIP)</td><td class="num">151 / 731</td></tr>
+  <tr><td class="t-gray"><b>基础/部署</b></td><td><code>alembic_version</code> / <code>t_task_run</code></td><td>迁移游标 / 任务 API 运行台账（部署 v1）</td><td>— / TASK_NAME+STARTED_AT</td><td class="num">1 / 6</td></tr>
+</table>
+<p class="small">另：仓库 <code>backend/sql/fund_*.sql</code> 为<b>仓库层设计稿</b>（份额净值/分红拆分/持仓/财务等 15 张，SEC_ID 逻辑发号体系），尚未在 dev 落地——是镜像层之上的下一阶段规划。</p>
+
+<!-- ======== 5. 处理流程范式 ======== -->
+<h2>5. 处理流程范式（raw-first + 幂等落地）</h2>
+<p class="small">所有采集命令共享同一套流程骨架（PagedCollector / EM Pipeline / 文档 Pipeline 三种形态），差异只在端点与解析器。</p>
+<div class="figure">
+<svg viewBox="0 0 980 330" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8aa0b4"/>
+    </marker>
+  </defs>
+  <rect x="16" y="40" width="140" height="64" rx="8" class="box"/>
+  <text x="86" y="66" text-anchor="middle" class="ftxt">① 请求</text>
+  <text x="86" y="84" text-anchor="middle" class="fsub">构造参数（含幂等键）</text>
+  <rect x="196" y="40" width="140" height="64" rx="8" class="box"/>
+  <text x="266" y="66" text-anchor="middle" class="ftxt">② 限流 + GET</text>
+  <text x="266" y="84" text-anchor="middle" class="fsub">4.5~7.5s；重试×3；健康簿记</text>
+  <rect x="376" y="40" width="140" height="64" rx="8" class="box"/>
+  <text x="446" y="66" text-anchor="middle" class="ftxt">③ 结构校验</text>
+  <text x="446" y="84" text-anchor="middle" class="fsub">信封/行宽/日期 fail-loud</text>
+  <rect x="556" y="40" width="140" height="64" rx="8" class="box-infra"/>
+  <text x="626" y="66" text-anchor="middle" class="ftxt">④ Raw 落盘 + 登记</text>
+  <text x="626" y="84" text-anchor="middle" class="fsub">原样字节 + meta + 目录</text>
+  <rect x="736" y="40" width="140" height="64" rx="8" class="box-em"/>
+  <text x="806" y="66" text-anchor="middle" class="ftxt">⑤ 解析 + ODKU</text>
+  <text x="806" y="84" text-anchor="middle" class="fsub">按唯一键幂等入库（同事务）</text>
+
+  <path class="arr" d="M156,72 L196,72"/>
+  <path class="arr" d="M336,72 L376,72"/>
+  <path class="arr" d="M516,72 L556,72"/>
+  <path class="arr" d="M696,72 L736,72"/>
+
+  <!-- 失败分支 -->
+  <rect x="376" y="150" width="140" height="56" rx="8" class="box-dep"/>
+  <text x="446" y="172" text-anchor="middle" class="ftxt">失败分支</text>
+  <text x="446" y="190" text-anchor="middle" class="fsub">重试后仍败 → 跳页/跳基金</text>
+  <text x="446" y="203" text-anchor="middle" class="fsub">毒页记账 → 批次 FAILED</text>
+  <path class="arr arrd" d="M446,104 L446,150"/>
+
+  <!-- 批次 -->
+  <rect x="196" y="240" width="220" height="64" rx="8" class="box-infra"/>
+  <text x="306" y="264" text-anchor="middle" class="ftxt">批次生命周期</text>
+  <text x="306" y="282" text-anchor="middle" class="fsub">RUNNING → DONE / FAILED（ERROR_MSG 毒页清单）</text>
+  <text x="306" y="297" text-anchor="middle" class="fsub">同 scope 重跑自动复用续采；DONE 重激活簿记清零</text>
+  <rect x="456" y="240" width="220" height="64" rx="8" class="box-infra"/>
+  <text x="566" y="264" text-anchor="middle" class="ftxt">文档 pipeline 台账</text>
+  <text x="566" y="282" text-anchor="middle" class="fsub">eid_process_log：DONE 不再处理</text>
+  <text x="566" y="297" text-anchor="middle" class="fsub">FAILED 下轮自动重试（防重放）</text>
+  <path class="arr" d="M806,104 L806,200 L416,200 L306,200 L306,240" />
+  <path class="arr" d="M566,240 L566,220 L566,240"/>
+  <path class="arr arrd" d="M566,232 L566,240"/>
+  <text x="700" y="120" class="fsub">同事务：落盘+登记+入库+游标</text>
+</svg>
+<div class="figcap">图 3 · 单命令处理范式：限流请求 → fail-loud 校验 → raw 归档 → 解析幂等入库 → 批次终态（失败隔离不阻断全局）</div>
+</div>
+
+<div class="cols2">
+  <div class="card">
+    <h3 style="margin-top:0">幂等与可回放</h3>
+    <ul class="small">
+      <li><b>ODKU</b>：全部写入走 <code>INSERT ... ON DUPLICATE KEY UPDATE</code>，唯一键即业务身份——同日重跑、跨日重放均不增殖；</li>
+      <li><b>raw-first</b>：响应字节先落盘再解析，任何镜像表可 DROP 后由档案重跑重建（迁移文档明示）；</li>
+      <li><b>参数即幂等键</b>：EM 列表接口的时间戳参数固定化，保证目录 PARAM_SHA256 跨次运行稳定。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">失败隔离与保护</h3>
+    <ul class="small">
+      <li><b>页级/基金级事务</b>：单页失败只记账（毒页/毒码清单），其余继续；批次终态 FAILED + 退出码 1；</li>
+      <li><b>熔断护栏</b>：pages 标量守恒校验、连续毒页熔断、空页止年、水位线停页；</li>
+      <li><b>端点退避</b>：连败自动进入 30s→5m→30m 退避窗，pipeline 入口统一检查跳过；</li>
+      <li><b>测试哨兵</b>：dev 库测试数据一律 ZZ 段/哨兵日期，静态哨兵测试拦截真实形状字面量入 DELETE。</li>
+    </ul>
+  </div>
+</div>
+
+<!-- ======== 6. 采集命令清单 ======== -->
+<h2>6. 采集命令清单（24 条 CLI）</h2>
+<table>
+  <tr><th>源</th><th>命令</th><th>用途</th><th>耗时量级</th><th>外呼</th></tr>
+  <tr><td rowspan="9" class="t-blue"><b>EID·净值</b></td><td><code>bootstrap-funds</code></td><td>采集宇宙引导（快照端点，注册表/档案骨架）</td><td>分钟级</td><td>是</td></tr>
+  <tr><td><code>nav-daily</code></td><td>每日净值主拉（快照端点单日全量）</td><td>分钟级</td><td>是</td></tr>
+  <tr><td><code>nav-catchup</code></td><td>净值区间补漏（内部按单日循环）</td><td>~14 分钟/日</td><td>是</td></tr>
+  <tr><td rowspan="5" class="t-blue"><b>EID·公告</b></td><td><code>bulletin-daily</code></td><td>公告索引日链（全类型码）</td><td>分钟级</td><td>是</td></tr>
+  <tr><td><code>pdf-backlog</code> / <code>xbrl-backlog</code></td><td>公告 PDF / XBRL 实例定向清仓下载</td><td>可参数化分批</td><td>是</td></tr>
+  <tr><td><code>events-parse</code></td><td>公告事件解析（分红/费率/经理/拆分）</td><td>秒-分钟级</td><td>否（复用 PDF）</td></tr>
+  <tr><td><code>dividend-pipeline</code> / <code>manager-change-pipeline</code> / <code>subs-pipeline</code></td><td>分红/经理变更/申赎 文档 pipeline（台账防重，XBRL 优先）</td><td>夜跑分批</td><td>是</td></tr>
+  <tr><td><code>fund-info-backfill</code> / <code>fund-info-pipeline</code> / <code>gaiyao-refresh</code> / <code>gaiyao-pipeline</code></td><td>基金详情/概要全流程（费率/基准/投资文本富化）</td><td>逐基金节流</td><td>是</td></tr>
+  <tr><td><code>weekly-dict</code></td><td>字典端点周更</td><td>秒级</td><td>是</td></tr>
+  <tr><td rowspan="3" class="t-blue"><b>EID·加工</b></td><td><code>shareclass-refresh</code> / <code>manager-info-refresh</code> / <code>company-refresh</code> / <code>shareclass-enrich</code></td><td>份额主档重建 / 经理主档派生 / 公司名录 / 申赎费率富化</td><td>秒-分钟级</td><td>部分无外呼</td></tr>
+  <tr><td rowspan="5" class="t-green"><b>EM</b></td><td><code>em-nav-daily</code></td><td>全市场净值快照（26,294 基金；每次物化 showday 两个净值日）</td><td>≈5 分钟</td><td>是</td></tr>
+  <tr><td><code>em-div-daily</code></td><td>分红增量（当年除息日降序至水位线）</td><td>&lt;1 分钟</td><td>是</td></tr>
+  <tr><td><code>em-div-backfill</code></td><td>分红指定年份全量回补</td><td>≈7 分钟/年</td><td>是</td></tr>
+  <tr><td><code>em-nav-history</code></td><td>按基金列表+日期窗拉历史净值（带逐日申赎状态）</td><td>≈80s/基金/年</td><td>是</td></tr>
+  <tr><td><code>em-div-history</code></td><td>按基金列表+日期窗拉历史分红（静态页单请求全史）</td><td>秒级/基金</td><td>是</td></tr>
+</table>
+
+<!-- ======== 7. 运行与调度 ======== -->
+<h2>7. 运行与调度</h2>
+<div class="cols2">
+  <div class="card">
+    <h3 style="margin-top:0">入口一：CLI（人工 / 外部定时）</h3>
+    <pre style="margin:8px 0"><code>cd backend
+.venv/Scripts/python.exe -m funddm.cli em-nav-daily
+.venv/Scripts/python.exe -m funddm.cli em-nav-history \
+    --fund-code 110022,110011 --start 2026-01-01</code></pre>
+    <p class="small">退出码约定：stats.status=DONE→0，否则 1——便于外部调度器判定。</p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">入口二：任务控制 API（docker 容器 funddm-api，:8100）</h3>
+    <table style="font-size:12.5px">
+      <tr><th>端点</th><th>语义</th></tr>
+      <tr><td><code>GET /health</code></td><td>服务 + DB 连通</td></tr>
+      <tr><td><code>GET /tasks</code></td><td>注册表 + running + 最近运行</td></tr>
+      <tr><td><code>POST /tasks/{name}/start</code></td><td>启动（params→argv 模板）；409=单飞行</td></tr>
+      <tr><td><code>POST /tasks/{name}/stop</code></td><td>进程树终止 → stopped</td></tr>
+      <tr><td><code>GET /tasks/{name}/logs</code></td><td>日志尾部（末行 stats JSON 即结论）</td></tr>
+    </table>
+    <p class="small">全局单飞行：任意任务 running 时 start 一律 409（源站限流的进程级保护）。注册表含 EID 7 条 + EM 4 条。</p>
+  </div>
+</div>
+<div class="card">
+  <h3 style="margin-top:0">入口三：AI 调度技能（agent 可导入）</h3>
+  <p class="small">项目技能 <code>funddm-task-dispatch</code>（<code>skills/funddm-task-dispatch/SKILL.md</code>）把上述 API 全端点包成 AI 可执行的标准调度流程：health→tasks→start→轮询→logs 判 stats，内置硬规则（409 不绕过、不主动 stop、EM 不可并发、&gt;30 分钟任务先获人批准、成败看 stats 不看 EXIT_CODE）。经 RED/GREEN 双轮 subagent 实测验证。</p>
+</div>
+
+<!-- ======== 8. 技术选型 ======== -->
+<h2>8. 技术选型</h2>
+<p class="small">选型主轴：<b>轻量可控 &gt; 框架完备</b>——采集系统的核心诉求（限流、幂等键、健康退避、fail-loud 校验）都需要精细控制，因此基础设施尽量自研薄层，把复杂度留给数据而非框架。</p>
+<table>
+  <tr><th>层</th><th>选型</th><th>弃选方案</th><th>理由</th></tr>
+  <tr><td>语言 / 运行时</td><td>Python 3.12 + 项目级 venv（<code>backend/.venv</code>）</td><td>Java / Go</td><td>采集/解析生态（requests、SQLAlchemy、PyMuPDF）最厚；全项目统一 venv 规范，不污染全局环境</td></tr>
+  <tr><td>HTTP 采集</td><td><code>requests</code> + 自研客户端壳（EidClient / EmClient）</td><td>Scrapy / Airflow 等采集框架</td><td>核心诉求只有四点：限流、重试、健康簿记、幂等键——自研约 200 行全透明可控，避免框架调度黑盒与重依赖</td></tr>
+  <tr><td>限流</td><td>自研 <code>LocalRateLimiter</code>（进程内，uniform 4.5~7.5s 抖动）</td><td>令牌桶中间件 / 网关限流</td><td>单进程串行采集足够；接口固定，多实例扩展时预留 Redis 分布式实现（同接口替换）</td></tr>
+  <tr><td>数据访问</td><td>SQLAlchemy 2 <b>Core</b> + PyMySQL</td><td>ORM（declarative 模型）</td><td>镜像表体系以「唯一键 + ODKU」为地基，Core 显式可控；批量 500 行/分片 upsert，镜像测试直接解析 DDL</td></tr>
+  <tr><td>数据库</td><td>MySQL 8.x（InnoDB / utf8mb4，dev 库 funddm）</td><td>PostgreSQL / 文件库</td><td>UK + <code>ON DUPLICATE KEY UPDATE</code> 是全项目幂等的地基；TIMESTAMP 双列行审计；表/列强制 COMMENT 的治理规范</td></tr>
+  <tr><td>Schema 演进</td><td>alembic 迁移（0001~0013）+ models.py 镜像锁测试</td><td>手工 DDL / 无迁移</td><td>表结构变更全部版本化；一致性测试自动校验「迁移 DDL ↔ models.py」同名同列序，杜绝漂移</td></tr>
+  <tr><td>原始归档</td><td>自研 RawStore（临时文件 + 原子替换 + SHA256 sidecar）</td><td>对象存储 / 数据库 BLOB</td><td>本地卷即可满足回放需求（4.1 GB / 26,750 件）；docker 挂载卷直通；字节级原样 + 元数据旁车</td></tr>
+  <tr><td>解析</td><td>纯函数：括号平衡提取 + 正则 + <code>json</code>（JS 变量体）；PyMuPDF（PDF 文本）；自研 XBRL HTML 表格解析</td><td>BeautifulSoup / lxml 全页解析</td><td>源响应是 JS 变量体/表格片段而非标准文档，定向提取更稳；解析器全部无副作用、100% 可单测（fixtures 冻结真站样本）</td></tr>
+  <tr><td>任务编排</td><td>subprocess + <code>t_task_run</code> 台账 + psutil PID 对账（部署 v1）</td><td>Celery / Airflow / XXL-Job</td><td>单机「全局单飞行」语义简单明确，无需引入消息队列；台账入 MySQL 与业务同库可查</td></tr>
+  <tr><td>API 服务</td><td>FastAPI + uvicorn（:8100，docker 容器 funddm-api）</td><td>Flask / Django</td><td>任务控制面只有 5 个端点，FastAPI 类型化参数 + 自动文档最省事</td></tr>
+  <tr><td>测试</td><td>pytest + fake client 注入 + dev 库哨兵纪律 + 静态卫生哨兵（<code>test_test_hygiene</code>）</td><td>录制回放 / mock 服务</td><td>测试不打真站（铁律）；fixtures 冻结真站样本；哨兵双保险防止测试数据误删 dev 真实数据</td></tr>
+  <tr><td>日志</td><td>自研 <code>DailySizeRotatingHandler</code>（按天 + 50MB 双触发滚动，保留 7 天）</td><td>不滚动 FileHandler</td><td>长跑采集必须滚动防盘满；同文件单 handler 避免并发滚动冲突</td></tr>
+  <tr><td>AI 调度</td><td>Claude Code skill（<code>funddm-task-dispatch</code>）</td><td>自研对话层</td><td>把调度 SOP 固化为技能文档，agent 导入即获得全流程与硬规则，经 RED/GREEN 双轮实测</td></tr>
+</table>
+<div class="card">
+  <p class="small" style="margin:2px 0"><b>选型取舍一句话</b>：不引入任何调度/采集大框架——本项目的复杂度在<b>数据语义</b>（口径、幂等键、源端怪癖）而非工程管线，薄层自研让每个实证约束（如「多日窗口缩水必须单日循环」）都能直接落在一行代码上。</p>
+</div>
+
+<!-- ======== 9. 数据现状 ======== -->
+<h2>9. 数据现状（dev 库实测，2026-12-20 20:30）</h2>
+<table>
+  <tr><th>域</th><th>表</th><th class="num">行数</th><th>规模条</th></tr>
+  <tr><td class="t-blue">EID</td><td><code>eid_fund_nav</code></td><td class="num">669,092</td><td><div class="bar b-blue"><i style="width:100%"></i></div></td></tr>
+  <tr><td class="t-blue">EID</td><td><code>eid_bulletin</code></td><td class="num">60,028</td><td><div class="bar b-blue"><i style="width:9%"></i></div></td></tr>
+  <tr><td class="t-blue">EID</td><td><code>eid_fund_info</code> / <code>eid_fund_registry</code></td><td class="num">15,713 / 15,713</td><td><div class="bar b-blue"><i style="width:2.4%"></i></div></td></tr>
+  <tr><td class="t-blue">EID</td><td><code>eid_fund_shareclass_info</code></td><td class="num">30,858</td><td><div class="bar b-blue"><i style="width:4.6%"></i></div></td></tr>
+  <tr><td class="t-blue">EID</td><td><code>eid_raw_fetch_catalog</code></td><td class="num">9,831</td><td><div class="bar b-blue"><i style="width:1.5%"></i></div></td></tr>
+  <tr><td class="t-blue">EID</td><td><code>eid_event_dividend</code> / <code>manager_change_ann</code></td><td class="num">4,106 / 3,983</td><td><div class="bar b-blue"><i style="width:0.7%"></i></div></td></tr>
+  <tr><td class="t-green">EM</td><td><code>em_fund_nav</code></td><td class="num">51,893</td><td><div class="bar b-green"><i style="width:7.8%"></i></div></td></tr>
+  <tr><td class="t-green">EM</td><td><code>em_fund_div</code></td><td class="num">6,663</td><td><div class="bar b-green"><i style="width:1.0%"></i></div></td></tr>
+  <tr><td class="t-violet">PIMCO</td><td><code>pimco_shareclass_info</code> / <code>pimco_fund_info</code></td><td class="num">731 / 151</td><td><div class="bar b-violet"><i style="width:0.4%"></i></div></td></tr>
+</table>
+<p class="small">条形按 eid_fund_nav=100% 比例。事件类表（split/subs_ann=0）随公告处理进度自然填充。EM 净值两日快照 50,962 行（12-17：24,668 + 12-18：26,294）+ 定向历史回填（270042/000001/110022/110011 等 2026 全年）。</p>
+
+<!-- ======== 页脚 ======== -->
+<div class="meta" style="margin-top:28px;border-top:1px solid var(--line);padding-top:10px">
+  fund-data-manager · 全景文档生成于 2026-12-20 · 代码基线 main@3a3ac1e · 单文件自包含（无外部依赖），可直接分享<br>
+  相关文档：<code>docs/superpowers/specs/2026-12-20-em-fund-source-design.md</code>（EM 设计）· <code>docs/eid_pipeline_overview_20261220.html</code>（EID 专题）· <code>backend/sql/all_tables_ddl.sql</code>（全库 DDL）
+</div>
+
+</div>
+</body>
+</html>
