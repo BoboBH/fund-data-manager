@@ -26,8 +26,10 @@ log = logging.getLogger("funddm.xbrl")
 
 # XBRL 视图为服务端渲染 HTML: 无魔数可验, 以 HTTP 200 + 最小体积近似校验
 _MIN_BYTES = 1024
-# 分红管线自理代码: DividendPipeline XBRL 优先双源(抓取+解析+归档一体), 此处排除防双抓
-EXCLUDED_CODES = ("FC130050", "FC130060")
+# 有自有 XBRL 管线的公告码(各 Pipeline XBRL 优先: 抓取+解析+归档一体) → 此处排除防双抓;
+# 与 xbrl_ids.LEDGER_BY_CODE 同源(单一事实源)
+from funddm.collectors.xbrl_ids import LEDGER_BY_CODE  # noqa: E402
+EXCLUDED_CODES = tuple(LEDGER_BY_CODE)
 
 
 def _valid(res) -> bool:
@@ -47,11 +49,12 @@ def xbrl_backlog(engine, client, data_root: str, settings, limit: int = 200) -> 
         return {"status": "SKIPPED_BACKOFF", "done": 0, "error": None}
     store = RawStore(data_root)
     with engine.begin() as c:
-        rows = c.execute(sa.text(
+        stmt = sa.text(
             "SELECT UPLOAD_INFO_DETAIL_ID udid, XBRL_INSTANCE_ID iid, UPLOAD_DATE udate "
             "FROM eid_bulletin WHERE XBRL_INSTANCE_ID IS NOT NULL AND XBRL_PATH IS NULL "
             "AND REPORT_CODE NOT IN :excluded "
-            "ORDER BY ID LIMIT :l"), {"excluded": tuple(EXCLUDED_CODES), "l": limit}).mappings().all()
+            "ORDER BY ID LIMIT :l").bindparams(sa.bindparam("excluded", expanding=True))
+        rows = c.execute(stmt, {"excluded": list(EXCLUDED_CODES), "l": limit}).mappings().all()
     if not rows:
         return {"status": "DONE", "done": 0, "error": None}
     with engine.begin() as c:
