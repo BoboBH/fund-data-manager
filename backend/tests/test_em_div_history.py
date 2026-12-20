@@ -134,6 +134,18 @@ def test_div_history_odku_idempotent(tmp_path):
     assert ncat == 1                             # 单请求/基金, 目录不增殖
 
 
+def test_parse_skips_unparsable_amount_rows():
+    page = _page("ZZ9006", "哨兵戊", [
+        ("2099", "2099-02-01", "2099-02-01", "每10份派现金0.0500元", "2099-02-02"),
+        ("2099", "2099-04-01", "2099-04-01", "--", "2099-04-02"),  # 金额文本不可解析 → 整行跳过
+        ("2099", "2099-06-01", "2099-06-01", "每10份派现金0.0600元", "2099-06-02"),
+    ])
+    out = parse_div_history_html(page)
+    assert len(out["rows"]) == 2
+    dates = [r["EX_DATE"].isoformat() for r in out["rows"]]
+    assert dates == ["2099-02-01", "2099-06-01"]
+
+
 def test_div_history_bad_code_isolated(tmp_path):
     engine = get_engine()
     _clean(engine)

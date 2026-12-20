@@ -60,14 +60,16 @@ def parse_div_history_html(content: bytes) -> dict:
         if ex is None:
             raise ValueError(f"fhsp row blank EX_DATE: {cells!r}")
         m10 = _PER10_RE.search(cells[3])
-        per_unit = None
-        if m10:
-            try:
-                per_unit = Decimal(m10.group(1)) / 10
-            except InvalidOperation:
-                pass
-        else:
+        if not m10:
+            # 金额文本不可解析(如 '--')→ 整行跳过: 否则落库成 NULL 金额 UK 行,
+            # 且 ODKU 重跑会把既有行的 PER_UNIT_DIV 反复刷回 NULL(规格审查修复)
             skipped += 1
+            continue
+        try:
+            per_unit = Decimal(m10.group(1)) / 10
+        except InvalidOperation:
+            skipped += 1
+            continue
         rows.append({"RECORD_DATE": parse_date(cells[1]),
                      "EX_DATE": ex,
                      "PER_UNIT_DIV": per_unit,
