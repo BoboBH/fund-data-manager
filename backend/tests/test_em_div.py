@@ -56,10 +56,10 @@ def _clean(engine):
         c.execute(sa.text("DELETE FROM em_fund_div WHERE FUND_CODE LIKE 'ZZ%'"))
         c.execute(t_crawl_batch.delete().where(
             t_crawl_batch.c.DOMAIN == "em_div_pipeline",
-            t_crawl_batch.c.SCOPE_JSON.like('%"years": [9999]%')))
+            t_crawl_batch.c.SCOPE_JSON.like("%9999%")))
         c.execute(t_raw_fetch.delete().where(
             t_raw_fetch.c.DOMAIN == "eastmoney",
-            t_raw_fetch.c.RAW_PATH.like("%/div/9999/%")))
+            t_raw_fetch.c.RAW_PATH.like("%/div/999/%")))
 
 
 def test_div_daily_watermark_stops(tmp_path):
@@ -137,7 +137,7 @@ def test_div_page2_fail_isolated(tmp_path):
     stats = EmDivPipeline(engine, Flaky(bodies), RawStore(str(tmp_path)), S
                           ).run([YEAR], lookback_days=0)
     assert stats["status"] == "FAILED"
-    assert stats["pages_failed"] == [2]
+    assert stats["pages_failed"] == ["9999/p2"]
     with engine.connect() as c:
         n = c.execute(sa.text("SELECT COUNT(*) FROM em_fund_div "
                               "WHERE FUND_CODE LIKE 'ZZ%'")).scalar()
@@ -146,3 +146,16 @@ def test_div_page2_fail_isolated(tmp_path):
                                 "AND SCOPE_JSON LIKE '%\"years\": [9999]%'")).scalar()
     assert n == 2            # 页1已入库不回滚
     assert err and "pages failed" in err
+
+
+def test_div_year1_fail_year2_continues(tmp_path):
+    engine = get_engine()
+    _clean(engine)
+    # years 传反序验证 sorted(实际处理序 9998→9999): 9998 无任何预制体 → 年首页1
+    # 取用即 AssertionError → 记账转下一年; 9999 单页(total_pages=1)页1 成功收年。
+    stats = EmDivPipeline(engine,
+                          FakeDivClient({(9999, 1): _body(ROWS_P1, total_pages=1)}),
+                          RawStore(str(tmp_path)), S).run([9999, 9998], lookback_days=0)
+    assert stats["status"] == "FAILED"
+    assert stats["pages_failed"] == ["9998/p1"]           # 9999 成功, 9998 首页炸
+    assert stats["rows"] == 2                             # 9999 页1 已入库

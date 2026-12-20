@@ -32,6 +32,7 @@ class EmDivPipeline:
     def __init__(self, engine, client, store, settings):
         self.engine, self.client, self.store, self.settings = engine, client, store, settings
         self.batch_id: str | None = None
+        self._last_rows: list = []
 
     def run(self, years: list[int], lookback_days: int = 0) -> dict:
         stats = {"requests": 0, "rows": 0, "pages_failed": [], "status": "DONE",
@@ -76,8 +77,14 @@ class EmDivPipeline:
             parsed = parse_div_body(res.content)
             total_pages = parsed["total_pages"]
             self._commit_page(year, 1, params, res, parsed["rows"], stats)
+            rows = self._last_rows
+            if (watermark and rows
+                    and all(r["EX_DATE"] < watermark for r in rows)):
+                log.info("div year %d page1 fully older than watermark %s — stop",
+                         year, watermark)
+                return
         except Exception as e:  # noqa: BLE001
-            stats["pages_failed"].append(1)
+            stats["pages_failed"].append(f"{year}/p1")
             stats["error"] = stats["error"] or f"year {year} page1: {e}"[:500]
             log.exception("div year %d page1 failed", year)
             return
@@ -88,7 +95,7 @@ class EmDivPipeline:
                 parsed = parse_div_body(res.content)
                 self._commit_page(year, page_no, params, res, parsed["rows"], stats)
             except Exception:  # noqa: BLE001 — 毒页记账即止(后续页不再尝试)
-                stats["pages_failed"].append(page_no)
+                stats["pages_failed"].append(f"{year}/p{page_no}")
                 log.exception("div year %d page %d failed", year, page_no)
                 break
             rows = self._last_rows
@@ -96,6 +103,10 @@ class EmDivPipeline:
                     and all(r["EX_DATE"] < watermark for r in rows)):
                 log.info("year %d page %d fully older than watermark %s — stop",
                          year, page_no, watermark)
+                break
+            if not rows:
+                log.warning("div year %d page %d empty — stop year (pageinfo scalar "
+                            "likely overstates pages)", year, page_no)
                 break
 
     def _commit_page(self, year, page_no, params, res, src_rows, stats) -> None:
@@ -111,10 +122,14 @@ class EmDivPipeline:
         stats["rows"] += len(rows)
         stats["requests"] += 1
         self._last_rows = rows  # 供水位线判定(页事务成功提交后)
+        log.info("div year %d page %d rows=%d", year, page_no, len(rows))
 
 
 def em_div_daily(engine, client, store, settings, lookback_days: int = 10) -> dict:
-    """CLI 薄封装: 当年分红增量(除息日降序翻页至 today-lookback 水位线)。"""
+    """CLI 薄封装: 当年分红增量(除息日降序翻页至 today-lookback 水位线)。
+
+    跨年盲区: 仅拉当年——12月底漏跑而1月初未补的去年事件需手动 backfill 旧年份。
+    """
     year = dt.date.today().year
     return EmDivPipeline(engine, client, store, settings).run(
         [year], lookback_days=lookback_days)
