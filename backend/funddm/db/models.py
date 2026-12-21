@@ -1,5 +1,6 @@
 """SQLAlchemy Core 表定义(11 张 eid_* 镜像表 + 份额主档 + 经理人员/管理公司落地表
-+ 通用处理台账 + 经理变更/申赎状态公告解析表 + 任务运行台账, 与 alembic 0001-0014 DDL 一一对应)。
++ 通用处理台账 + 经理变更/申赎状态公告解析表 + 任务运行台账 + EM 拆分表,
+与 alembic 0001-0015 DDL 一一对应)。
 
 约定:
 - 列名用数据库大写原名;
@@ -347,6 +348,21 @@ t_em_fund_div = Table("em_fund_div", metadata,
     Column("RECORD_DATE", Date),
     Column("PAY_DATE", Date),
     Column("PER_UNIT_DIV", Numeric(20, 8)),
+    Column("SOURCE_YEAR", SmallInteger),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
+
+# ---------- 天天基金网拆分/份额折算表(dt=9 接口, 0015 DDL 一一对应; 分红 dt=8
+# 在 em_fund_div, 拆分独立成表) ----------
+
+t_em_fund_split = Table("em_fund_split", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("FUND_CODE", String(16), nullable=False),
+    Column("FUND_NAME", String(256)),
+    Column("SPLIT_DATE", Date, nullable=False),
+    Column("SPLIT_TYPE", String(16), nullable=False),
+    Column("SPLIT_RATIO", Numeric(20, 8)),
+    Column("EXTRA_TEXT", String(64)),
     Column("SOURCE_YEAR", SmallInteger),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
 )

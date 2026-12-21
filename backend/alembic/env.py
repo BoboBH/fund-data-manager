@@ -14,7 +14,8 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from funddm.config import get_settings
-config.set_main_option("sqlalchemy.url", get_settings().db_url)
+# configparser 会把 % 当插值符, 密码含 % 的 db_url 必须转义为 %%
+config.set_main_option("sqlalchemy.url", get_settings().db_url.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
