@@ -1,6 +1,6 @@
-# 容器专用配置(挂载为 /app/config/settings.yaml; 不入库)
-# MySQL/Redis 用宿主机实例: Windows Docker Desktop 内置 host.docker.internal
-db_url: "mysql+pymysql://root:{本机口令}@host.docker.internal:3306/funddm?charset=utf8mb4"
+# 容器专用配置模板(复制为 settings.container.yaml 后填真实口令; 不入库)
+# 2026-12-21 起数据库为远端 eid_db(112.74.158.190), 口令见实际配置文件
+db_url: "mysql+pymysql://eid_user:{口令}@112.74.158.190:3306/eid_db?charset=utf8mb4"
 data_root: "/app/data/raw"
 base_url: "https://eid.csrc.gov.cn"
 min_interval: 4.5
