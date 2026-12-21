@@ -4,6 +4,7 @@
 - 22:00 em_div_split: em_div_daily(10) → em_split_daily(10)   (T±7 分红拆分窗口)
 - 23:00 nav_eid_em:   nav_daily(T,T-1) → em_nav_daily(T) → em_nav_daily(T-1)
 - 05:00 nav_eid_em:   nav_daily(T-1,T-2) → em_nav_daily(T-1) → em_nav_daily(T-2)
+- 08:00 mgr_change:   manager_change_pipeline(days=10)  (经理变更公告 T-10 窗口)
   (EM 全量净值惯例 T+1 晚才齐, 双日拉保证收敛; T=最近交易日, chinese_calendar
   工作日−法定假日口径, 库数据未覆盖年份回退"工作日即交易日"并告警——节假日
   误判后果仅是多拉一次空快照, 无害)
@@ -105,6 +106,9 @@ CHAINS: list[dict] = [
      "jobs": [{"task": "nav_daily", "params_fn": lambda today: {"dates": nav_dates_0500(today)}},
               {"task": "em_nav_daily", "params_fn": _em_date_0500},
               {"task": "em_nav_daily", "params_fn": _em_date_0500_prev}]},
+    {"name": "manager_change_0800",
+     "cron": {"hour": 8, "minute": 0},
+     "jobs": [{"task": "manager_change_pipeline", "params": {"days": 10}}]},
 ]
 
 
