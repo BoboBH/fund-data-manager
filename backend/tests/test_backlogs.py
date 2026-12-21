@@ -147,8 +147,8 @@ def test_pdf_and_xbrl_backlog(tmp_path, monkeypatch):
     r2 = xbrl_backlog(engine, FakeClient(HTML), str(tmp_path), s, limit=10)
     assert r1["status"] == "DONE" and r2["status"] == "DONE"
     assert r1["done"] == 1 and r2["done"] == 1
-    # 归档文件真实落盘
-    assert (tmp_path / "document_pdf" / "888001.pdf").exists()
+    # 归档文件真实落盘(udid 命名, 2026-12-21 起 pdf_backlog 不再用 uid)
+    assert (tmp_path / "document_pdf" / "999001.pdf").exists()
     assert (tmp_path / "xbrl_instance" / "24694989.html").exists()
     with engine.begin() as c:
         row = c.execute(sa.text("SELECT PDF_PATH, XBRL_PATH, UPLOAD_DATE FROM eid_bulletin "
@@ -164,7 +164,7 @@ def test_pdf_and_xbrl_backlog(tmp_path, monkeypatch):
                                   "AND SCOPE_JSON IN :scopes")  # 排除真站批次行(dev 库已有)
                           .bindparams(bindparam("scopes", expanding=True)),
                           {"scopes": list(_TEST_SCOPES)}).mappings().all()
-    assert row["PDF_PATH"] and "888001.pdf" in row["PDF_PATH"]
+    assert row["PDF_PATH"] and "999001.pdf" in row["PDF_PATH"]
     assert row["XBRL_PATH"] and "24694989.html" in row["XBRL_PATH"]
     # 每下载文件一条 catalog 行
     assert {r["DOMAIN"] for r in cat} == {"document_pdf", "xbrl_instance"}
@@ -231,13 +231,36 @@ def test_mixed_rows_poison_signal(tmp_path, monkeypatch):
                               "AND SCOPE_JSON IN :scopes")  # 排除真站批次行(dev 库已有)
                       .bindparams(bindparam("scopes", expanding=True)),
                       {"scopes": list(_TEST_SCOPES)}).mappings().one()
-    assert pmap[999001] and "888001.pdf" in pmap[999001]   # 好行回填
+    assert pmap[999001] and "999001.pdf" in pmap[999001]   # 好行回填
     assert pmap[999002] is None                            # 毒行不回填
     assert ncat == 1                                       # 只登记好行
     assert b["STATUS"] == "DONE"
     assert "invalid docs skipped" in (b["ERROR_MSG"] or "") and "888002" in (b["ERROR_MSG"] or "")
     assert b["ROWS_DONE"] == 1 and b["REQUESTS_DONE"] == 2
     assert len(fc.calls) == 3  # 好行 1 次 + 毒行首下+重下共 2 次
+
+
+def test_pdf_backlog_names_by_udid(tmp_path, monkeypatch):
+    """落盘必须按 udid(公告唯一)命名 — uid 与文档 pipeline 的 udid 命名空间重叠
+    会互相覆盖(2026-12-21 实证: document_pdf/1596107.pdf 被渤海汇金经理公告内容
+    覆盖, 受损 10 份分红公告)。"""
+    import funddm.collectors.document_pdf as dpdf
+    monkeypatch.setattr(dpdf, "_MIN_BYTES", 100)
+    engine = get_engine()
+    _clean(engine)
+    with engine.begin() as c:
+        insert_rows(c, t_bulletin, [BULL], ["PDF_PATH", "XBRL_PATH"])
+    fc = FakeClient(_tiny_pdf())
+    s = type("S", (), {"base_url": BASE})()
+    r = pdf_backlog(engine, fc, str(tmp_path), s, limit=10, report_codes=["ZZTEST01"])
+    assert r["status"] == "DONE" and r["done"] == 1
+    assert (tmp_path / "document_pdf" / "999001.pdf").is_file()      # udid 命名
+    assert not (tmp_path / "document_pdf" / "888001.pdf").exists()   # 不得 uid 命名
+    with engine.begin() as c:
+        row = c.execute(sa.text("SELECT PDF_PATH FROM eid_bulletin WHERE UPLOAD_INFO_DETAIL_ID=:u"),
+                        {"u": 999001}).scalar()
+    assert row and "999001.pdf" in row
+    assert len(fc.calls) == 1  # 校验一次通过, 无重下
 
 
 def test_report_code_filter(tmp_path, monkeypatch):
@@ -302,7 +325,7 @@ def test_pdf_backlog_fund_codes_filter(tmp_path, monkeypatch):
         pmap = {x["udid"]: x["p"] for x in c.execute(sa.text(
             "SELECT UPLOAD_INFO_DETAIL_ID udid, PDF_PATH p FROM eid_bulletin "
             "WHERE UPLOAD_INFO_DETAIL_ID IN (999005, 999006)")).mappings().all()}
-    assert pmap[999005] and "888005.pdf" in pmap[999005]  # 目标基金回填
+    assert pmap[999005] and "999005.pdf" in pmap[999005]  # 目标基金回填
     assert pmap[999006] is None                           # 非目标基金未被触碰
     # cleanup (conditional): fixture 收尾会再跑一遍同款 _clean, 此处先行自清
     with engine.begin() as c:

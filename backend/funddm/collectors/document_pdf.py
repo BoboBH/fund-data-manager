@@ -75,7 +75,9 @@ def ensure_bulletin_pdf(engine, client, store, settings, batch_id: str, udid,
     校验仍失败抛 BadPdfError(调用方决定台账/跳过策略)。stem 缺省按 uid 命名
     (pdf_backlog 历史口径), 文档 pipeline 传 udid(公告唯一, UPLOAD_INFO_ID
     可复用会串档)。domain 缺省 document_pdf; 概要市场 pipeline 传
-    gaiyao_market(归档子目录与 catalog DOMAIN 同值)。"""
+    gaiyao_market(归档子目录与 catalog DOMAIN 同值)。pdf_backlog 亦按 udid
+    命名(2026-12-21: uid 命名与文档 pipeline 的 udid 命名空间重叠互覆,
+    实证受损 10 份分红公告)。"""
     if pdf_path and (store.root / pdf_path).is_file():  # 已归档件直接复用
         return (store.root / pdf_path).read_bytes(), pdf_path
     if not uid:
@@ -160,10 +162,12 @@ def pdf_backlog(engine, client, data_root: str, settings, limit: int = 200,
     status, error = "DONE", None
     try:
         for r in rows:
-            # 只传 instanceid——实证(2026-12-17)带 uploadInfoDetailId 会被服务端 404
+            # 只传 instanceid——实证(2026-12-17)带 uploadInfoDetailId 会被服务端 404;
+            # stem 按 udid 命名(2026-12-21: uid 命名与文档 pipeline 的 udid 命名空间
+            # 重叠互覆, 实证受损 10 份分红公告 document_pdf/1596107.pdf 案例)
             try:
                 ensure_bulletin_pdf(engine, client, store, settings, batch["BATCH_ID"],
-                                    r["udid"], r["uid"], r["udate"], stem=r["uid"])
+                                    r["udid"], r["uid"], r["udate"], stem=r["udid"])
             except BadPdfError as e:  # 毒行: 重下 1 次后仍校验失败, 不中止批次
                 log.error("bad pdf instanceid=%s (%d bytes) after retry", e.uid, e.nbytes)
                 failures.append((e.uid, e.nbytes))
