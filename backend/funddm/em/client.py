@@ -96,3 +96,9 @@ class EmClient:
     def _health(self, endpoint: str, ok: bool, note: str):
         if self.on_health:
             self.on_health("eastmoney", endpoint, ok, note)
+
+
+def build_split_params(page_no: int, year: int | None = None) -> dict:
+    """拆分列表参数(dt=9 拆分/份额折算; rank=FSRQ 拆分日降序=增量水位线扫描序)。"""
+    return {"dt": "9", "page": str(page_no), "rank": "FSRQ", "sort": "desc",
+            "gs": "", "ftype": "", "year": str(year) if year else ""}

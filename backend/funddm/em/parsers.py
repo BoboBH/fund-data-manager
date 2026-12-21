@@ -156,3 +156,49 @@ def map_div_row(row: list, year: int | None) -> dict:
         "PAY_DATE": parse_date(row[5]),
         "SOURCE_YEAR": year,
     }
+
+
+def parse_split_body(content: bytes) -> dict:
+    """拆分列表响应(dt=9, jjcf_data) → {rows, total_pages, per_page, cur_page}。
+
+    无 jjcf_data(如该年无数据)→rows=[]; 连 pageinfo 都没有(非法参数实测响应
+    'var r = [];')→ValueError(参数/改版信号, 不静默当空)。行宽≥6 校验同 div。"""
+    text = decode_body(content)
+    m = re.search(r"pageinfo\s*=\s*\[(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\]", text)
+    if not m:
+        raise ValueError("split body missing pageinfo (invalid params or layout change)")
+    info = {"total_pages": int(m.group(1)), "per_page": int(m.group(2)),
+            "cur_page": int(m.group(3))}
+    if "jjcf_data" not in text:
+        return {"rows": [], **info}
+    rows = json.loads(extract_array(text, "jjcf_data"))
+    bad = [i for i, r in enumerate(rows) if len(r) < 6]
+    if bad:
+        raise ValueError(f"split rows too narrow (<6 cols): first at {bad[:5]} of {len(rows)}")
+    return {"rows": rows, **info}
+
+
+def map_split_row(row: list, year: int | None) -> dict:
+    """jjcf_data 行 → em_fund_split 行 dict。SPLIT_DATE 是 UK 支柱, 空值抛错炸页。
+    比例源端为数值(1份拆N份)或'暂未披露'(未来事件)→None; 第6字段语义未定原样留痕。"""
+    d = parse_date(row[2])
+    if d is None:
+        raise ValueError(f"blank SPLIT_DATE (UK pillar): code={row[0]!r}")
+    stype = (row[3] or "").strip()
+    if not stype:
+        raise ValueError(f"blank SPLIT_TYPE: code={row[0]!r}")
+    raw = row[4]
+    if isinstance(raw, str):
+        ratio = _num(raw)  # '暂未披露'/''/非法→None
+    else:
+        ratio = None if raw is None else Decimal(str(raw))
+    extra = str(row[5]).strip() if row[5] is not None and str(row[5]).strip() else None
+    return {
+        "FUND_CODE": row[0],
+        "FUND_NAME": row[1] or None,
+        "SPLIT_DATE": d,
+        "SPLIT_TYPE": stype,
+        "SPLIT_RATIO": ratio,
+        "EXTRA_TEXT": extra,
+        "SOURCE_YEAR": year,
+    }

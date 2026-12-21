@@ -6,7 +6,8 @@ from decimal import Decimal
 import pytest
 
 from funddm.em.parsers import (decode_body, extract_array, map_div_row, map_nav_row,
-                               parse_div_body, parse_date, parse_nav_body)
+                               parse_div_body, parse_date, parse_nav_body,
+                               parse_split_body, map_split_row)
 
 FIX = pathlib.Path(__file__).parent / "fixtures"
 NAV_BYTES = (FIX / "em_nav_sample.txt").read_bytes()
@@ -126,3 +127,56 @@ def test_map_div_row_blank_ex_date_raises():
     # EX_DATE 是 UK 支柱, 源恒有值; 空值必须炸页不静默
     with pytest.raises(ValueError):
         map_div_row(["ZZ0001", "n", "2026-12-25", "", "0.051", "", ""], 2026)
+
+
+# ---- dt=9 拆分/份额折算解析(2026-12-21 实测样本冻结) ----
+
+SPLIT_BYTES = (FIX / "em_split_sample.txt").read_bytes()
+
+
+def test_parse_split_body():
+    out = parse_split_body(SPLIT_BYTES)
+    assert out["rows"] and len(out["rows"][0]) == 6
+    assert out["total_pages"] >= 1 and out["cur_page"] == 1
+    # 真站实测行存在: 000277 博时双月薪债券A 份额折算, 比例暂未披露, 附加位'5'
+    assert ["000277", "博时双月薪债券A", "2026-12-03", "份额折算", "暂未披露", "5"] in out["rows"]
+
+
+def test_parse_split_body_without_jjcf_data_is_zero_rows():
+    out = parse_split_body(b"var pageinfo = [5, 100, 3];")
+    assert out["rows"] == [] and out["total_pages"] == 5
+
+
+def test_parse_split_body_invalid_raises():
+    with pytest.raises(ValueError):
+        parse_split_body(b"var r = [];")  # 非法参数实测响应, 不静默当空
+
+
+def test_parse_split_body_narrow_row_raises():
+    body = b'var pageinfo = [1, 100, 1]; var jjcf_data=[["000001","n","2026-01-01"]];'
+    with pytest.raises(ValueError):
+        parse_split_body(body)
+
+
+def test_map_split_row():
+    # 份额分拆: 数值比例=1份拆N份
+    r = map_split_row(["512220", "TMTETF景顺", "2026-11-05", "份额分拆", 3.0, ""], 2026)
+    assert r["FUND_CODE"] == "512220"
+    assert r["SPLIT_DATE"] == dt.date(2026, 11, 5)
+    assert r["SPLIT_TYPE"] == "份额分拆"
+    assert r["SPLIT_RATIO"] == Decimal("3.0")
+    assert r["EXTRA_TEXT"] is None
+    assert r["SOURCE_YEAR"] == 2026
+
+
+def test_map_split_row_pending_ratio_keeps_extra():
+    # 份额折算: 比例暂未披露→None, 附加位'5'原样留痕
+    r = map_split_row(["000277", "博时双月薪债券A", "2026-12-03", "份额折算", "暂未披露", "5"], 2026)
+    assert r["SPLIT_RATIO"] is None
+    assert r["EXTRA_TEXT"] == "5"
+
+
+def test_map_split_row_blank_date_raises():
+    # SPLIT_DATE 是 UK 支柱, 空值必须炸页不静默
+    with pytest.raises(ValueError):
+        map_split_row(["ZZ0001", "n", "", "份额分拆", 2.0, ""], 2026)
