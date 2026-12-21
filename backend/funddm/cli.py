@@ -51,7 +51,7 @@ def main():
                               "单日全量 ~3.6 万行/122 页, T+1 拉取即全量)。窗口补漏端点(nav-catchup)多日"
                               "窗口实证残缺(12-20), 日常全量勿用")
     p1b.add_argument("--dates", nargs="+", required=True,
-                     help="快照日期 YYYY-MM-DD，可多个(通常 T-1 与 T-2 兜迟到披露)")
+                     help="快照日期 YYYY-MM-DD，空格多值或逗号串均可(通常 T 与 T-1)")
     p2 = sub.add_parser("nav-catchup",
                         help="净值区间补漏(nav_more 端点)——内部按【单日】循环(端点多日窗口实证 total "
                              "缩水, 12-20)。每天 ~126 页全市场 ~3.7 万行, 约 14 分钟/日; 周末空日秒级跳过")
@@ -171,8 +171,13 @@ def main():
     p23.add_argument("--start", required=True, help="窗口起点 YYYY-MM-DD(含)")
     p23.add_argument("--end", default=None, help="窗口终点 YYYY-MM-DD(含, 缺省今日)")
     args = ap.parse_args()
-    # --dates 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
-    for d in getattr(args, "dates", ()) or []:
+    # --dates 归一: 兼容空格多值(nargs="+")与逗号串(调度链单参数传递, 2026-12-21
+    # 实证注册表 'dates 如 2026-12-19,2026-12-18' 逗号形式从未被 CLI 支持, 首跑即炸)
+    raw_dates = getattr(args, "dates", ()) or []
+    args.dates = [d.strip() for chunk in raw_dates for d in str(chunk).split(",")
+                  if d.strip()]
+    # 先验格式(getattr 守护: 无该参数的子命令不受影响), 拼写错误在发出首个节流真站请求前即退出
+    for d in args.dates:
         try:
             dt.datetime.strptime(d, "%Y-%m-%d")
         except ValueError:
