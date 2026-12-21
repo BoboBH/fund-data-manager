@@ -206,3 +206,93 @@ def test_real_pdf_dividend_extraction():
     assert r["PAY_DATE"] == "2026-12-15"
     assert r["PER_UNIT_AMOUNT"] == 0.0107
     assert r["CONFIDENCE"] == "MEDIUM"
+
+
+# ---- 分红金额宽松阶梯(2026-12-21 实证 405 份空金额公告失败形态) ----
+
+def test_plan_renbizhi_prefix():
+    # 真实语料: "单位:"与"元/"之间有"人民币"(1487395 中欧红利智选) — 旧 _DIV_PLAN 卡死
+    rows = extract_events("FC130050", "分红公告",
+                          "本次下属分类基金分红方案（单位：人民币元/10份基金份额）0.1500.149")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.015  # 0.150/10
+
+def test_plan_reit_suffix():
+    # 真实语料: 份额后缀是"公募REITs份额"(1522643 华夏华电清洁能源REIT)
+    rows = extract_events("FC130050", "收益分配公告",
+                          "本次公募REITs分红方案（单位：元/10份公募REITs份额）1.0699")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.10699
+
+def test_plan_fenpei_wording():
+    # 真实语料: 措辞是"分配方案"非"分红方案"(1628780 方正富邦禾利)
+    rows = extract_events("FC130050", "分红公告",
+                          "本次下属基金分配方案（单位：元/10份基金份额）0.3680.337")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.0368
+
+def test_plan_dash_placeholder_ascii():
+    # 真实语料: 值单元格"--"占位后才是有值类别(1511007 新华安享惠金)
+    rows = extract_events("FC130050", "分红公告",
+                          "本次下属分级基金分红方案（单位：元/10份基金份额）--0.101")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.0101
+
+def test_plan_dash_placeholder_ascii_single():
+    # 真实语料: 单个"-"占位(1572407 交银双轮动)
+    rows = extract_events("FC130050", "分红公告",
+                          "本次下属分级基金分红方案（单位：元/10份基金份额）-0.0700")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.007
+
+def test_plan_dash_placeholder_fullwidth():
+    # 真实语料: 全角"－－"占位(1571846 富国国有企业债)
+    rows = extract_events("FC130050", "分红公告",
+                          "本次下属分级基金分红方案（单位：元/10份基金份额）－－0.016")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.0016
+
+def test_plan_value_before_label():
+    # 真实语料: 值跑到标签前(1541005 天弘鑫利, PyMuPDF 列序)
+    rows = extract_events("FC130050", "分红公告",
+                          "准日基金可供分配利润（单位：人民币元）423,840,599.18本次基金分红方案0.040（单位：元/10份基金份额）有关年度分红次数")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.004
+
+def test_plan_net_value_in_window_guarded():
+    # 护栏: 前向窗内净值(带"净值"上下文)必须跳过, 不得当方案值
+    rows = extract_events("FC130050", "分红公告",
+                          "基金份额净值（单位：元）1.0936本次下属基金分配方案（单位：元/10份基金份额）0.1070")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.0107  # 取 0.1070, 非 0.10936
+
+def test_plan_no_anchor_valueless_sentinel():
+    # 哨兵(1597992 华泰柏瑞联接形态): 单位短语断裂为"（单位：元"+值, /10份 丢失
+    # → N 不可证 → 金额必须 None(宁可空不可错), 也不得抓净值/利润总额
+    rows = extract_events("FC130050", "分红公告",
+                          "利润（单位：元）33,077,023.57本次下属分级基金分红方案（单位：元0.05000.05000.0500华泰柏瑞中证红利低波动交易型开放式指数证券投资基金联接基金分红公告第4页共4页基金份额净值1.6541元")
+    assert rows[0]["PER_UNIT_AMOUNT"] is None
+
+def test_no_plan_low_placeholder_unchanged():
+    # 哨兵: 无单位短语无散文金额 → LOW 占位, 金额 None(现行行为不变)
+    rows = extract_events("FC130050", "分红公告", "基金份额净值1.0863元，运作正常。")
+    assert rows[0]["PER_UNIT_AMOUNT"] is None and rows[0]["CONFIDENCE"] == "LOW"
+
+def test_reit_total_amount_wei_relaxed():
+    # 真实语料: "拟分配金额为人民币" — 旧模式要求"拟分配人民币"直连不命中
+    text = "本次拟分配金额为人民币53,495,000.00元，占可供分配金额的99.9958%。本基金为公募REITs。"
+    rows = extract_events("FC130050", "收益分配公告", text)
+    assert rows[0]["PER_UNIT_AMOUNT"] is None  # 仅总额无每份, 不冒充
+    assert "REIT总额分配" in rows[0]["PARSE_NOTE"]
+
+def test_l1c_split_unit_n10():
+    # 真实语料: N 与值交错断裂 "元/10" + "0.100" + "0.100" + "份"(1632439 海富通悦享)
+    rows = extract_events("FC130050", "分红公告",
+                          "本次下属分级基金分红方案（单位：元/100.1000.100份基金份额）注：")
+    assert rows[0]["PER_UNIT_AMOUNT"] == 0.01
+
+
+PLAN_FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "dividend_plans"
+
+def test_plan_fixtures_real_corpus():
+    # 真实语料 fixture: (udid, 期望每份金额); 1597992 为"宁可空不可错"哨兵
+    expected = {1487395: 0.015, 1522643: 0.10699, 1681230: 0.0385, 1628780: 0.0368,
+                1511007: 0.0101, 1572407: 0.007, 1571846: 0.0016, 1541005: 0.004,
+                1555636: 0.07889, 1544174: 0.002, 1632439: 0.01, 1597992: None}
+    for udid, want in expected.items():
+        text = (PLAN_FIXTURES / f"{udid}.txt").read_text(encoding="utf-8")
+        rows = extract_events("FC130050", "分红公告", text)
+        got = rows[0]["PER_UNIT_AMOUNT"]
+        assert got == want, f"udid={udid}: want {want}, got {got}"

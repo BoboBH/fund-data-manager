@@ -6,6 +6,8 @@ CONFIDENCE 实际阶梯:
   真实语料调优 2026-12: FC100050 主流为结构化表格版式, 旧散文惰性模式全漏,
   85 份公告曾全落 LOW/MEDIUM 待人工确认)
 - MEDIUM: 文本提取到数值/日期,或含 离任/解聘/聘任 事件词但姓名未解析出
+  (分红金额走方案行四级阶梯 L1A/L1B/L1C/L2: 兜住 人民币前缀/REITs份额后缀/
+   "分配方案"措辞/--占位/值前错位/跨页断裂标签 版式, 2026-12-21 实证调优)
 - LOW: 无有效数据时的占位行(标题信号或 code 门禁触发),交人工复核,不静默丢失
 已知局限: 否定句式(如"不予解聘")中的"解聘"会被当正向离任事件,靠人工复核兜底。
 
@@ -25,16 +27,30 @@ from funddm.eid.manager_change_parser import manager_rows
 _NUM = r"(\d+(?:\.\d+)?)"
 _DATE = r"(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?"
 _FEE_PAT = re.compile(r"(管理费|托管费|销售服务费|申购费|赎回费)[^。；]{0,30}?由\s*(?<![\d.])" + _NUM + r"\s*%[^。；]{0,10}?调整为\s*(?<![\d.])" + _NUM + r"\s*%")
-# 分红金额模式族(compact 上匹配; per-N 优先于 per-1, 均不命中才看 REIT 总额):
+# 分红金额模式族(compact 上匹配; per-N 优先于 per-1, 再方案行阶梯, 均不命中才看 REIT 总额):
 # - 每10份基金份额所分配金额/派发现金红利X.XX元 → 每份 = X/n
 _DIV_PER_N = re.compile(r"每(\d+(?:\.\d+)?)份(?:基金份额)?(?:所分配金额|派发现金红利|分红|派现)(?:为)?" + _NUM + r"元")
 # - 每份基金份额派发现金红利/分红/所分配金额X元 → 每份 = X
 _DIV_PER_1 = re.compile(r"每份基金份额(?:派发现金红利|分红|所分配金额)(?:为)?" + _NUM + r"元")
-# - 表格单元格: 本次分红方案（单位：元/10份基金份额）0.1070 → 每份 = 值/份数
-_DIV_PLAN = re.compile(r"分红方案[（(]单位[：:]?元/(\d+)份(?:基金份额)?[）)]" + _NUM)
+# 方案行四级阶梯(2026-12-21 实证 405 份空金额公告失败形态; 旧单一 _DIV_PLAN 为 L1A 子集):
+# L1A 值在")"后: 兼容"人民币"前缀/任意份额后缀(公募REITs份额等)/--占位(含全角), N=元/N份
+_DIV_PLAN_A = re.compile(r"[单]?位[：:]?(?:人民币)?元/(\d+)份[^0-9.（）]{0,16}?[）)] ?[-—－]*" + _NUM)
+# L1B 值在"）"前(列序错位/标签内嵌): 锚同 L1A 但值紧随份数字段
+_DIV_PLAN_B = re.compile(r"[单]?位[：:]?(?:人民币)?元/(\d+)份[^0-9.（）]{0,16}?" + _NUM)
+# L1C N=10 断裂: 值插在"10"与"份"之间("元/10"+"0.100"+"份") — 仅当 L1A/L1B 锚失败时可达
+# (intact "元/100份" 由 L1B 正确按 N=100 处理; N=100 断裂型语料未见, 存在 10 倍误算理论风险)
+_DIV_PLAN_C = re.compile(r"元/10(\d\.\d{2,6})")
+# L2 前向邻近: 单位短语前 60 字窗取独立小数(页脚剥离后), 需窗内"方案|分红|分配"语境
+_DIV_PLAN_ANCHOR = re.compile(r"[单]?位[：:]?(?:人民币)?元/(\d+)份")
+# 独立小数(L2 用): 逗号分组利润总额的碎片段双侧排除(前邻逗号/数字, 后随逗号+数字);
+# 数字续接仅当后续是新小数起始(类别值连排 "0.7889"+"1.0626"), 纯截断("7.742"+"4")拒绝
+_DEC_ISOLATED = re.compile(r"(?<![\d,.，])\d{1,4}\.\d{2,6}(?:(?=[^\d.,，])|(?=\d\.\d)|$)")
+_DEC_BAD_CTX = re.compile(r"(?:净值|市价|市值|总额|资产)[^0-9.]{0,12}$")  # 前 12 字含净值类标签 → 非方案值
+_PAGE_FOOT = re.compile(r"第\d+页共\d+页")                            # 页脚剥除(L2 窗口用)
 # - 公募REIT总额: 拟分配人民币40,450,000.00元(逗号分组) → 不得当每份金额,
-#   PER_UNIT_AMOUNT 置 None, PARSE_NOTE 留痕(每份需份额数, ETL侧计算)
-_DIV_REIT = re.compile(r"拟分配人民币([\d,，]+(?:\.[\d,，]+)?)元")
+#   PER_UNIT_AMOUNT 置 None, PARSE_NOTE 留痕(每份需份额数, ETL侧计算);
+#   兼容"拟分配金额为人民币/拟分配金额/拟分配人民币"(总额≥百万, {7,}位防小额误配)
+_DIV_REIT = re.compile(r"拟分配(?:金额)?(?:为)?(?:人民币)?([\d,，]{7,}(?:\.[\d,，]+)?)元")
 # - 无"红利发放日"标签时的划款句兜底: 现金红利款将于X日自托管账户划出
 _RE_PAY_FALLBACK = re.compile(r"红利款(?:将于|于)" + _DATE)
 _SPLIT = re.compile(r"按\s*(?<![\d.])" + _NUM + r"\s*[：:]\s*1\s*的比例(?:进行)?份额拆分")
@@ -53,8 +69,9 @@ def extract_events(report_code: str, title: str, text: str | None) -> list[dict]
     return []
 
 def _compact(text):
-    """去全部空白(含全角空格/换行): 真实 PDF 表格单元格换行与日期内空格由此消除。"""
-    return re.sub(r"\s+", "", text or "")
+    """去全部空白(含全角空格/换行)并剥除页脚"第N页共M页": 真实 PDF 表格单元格
+    换行与日期内空格由此消除; 页脚数字会挤占 L2 邻近窗口, 先行剥除。"""
+    return _PAGE_FOOT.sub("", re.sub(r"\s+", "", text or ""))
 
 def _fmt_date(m, i):
     return "%04d-%02d-%02d" % (int(m.group(i)), int(m.group(i + 1)), int(m.group(i + 2)))
@@ -95,7 +112,8 @@ def _dividend(code, title, text):
     dtype = "货币收益支付" if code == "FC130060" else "CASH"
     t = _compact(text)
     amount = None
-    m = _DIV_PER_N.search(t)  # per-N 优先, 其次 per-1, 再次表格"分红方案"单元格
+    per10_note = None  # 方案行阶梯命中时记原始每10份值(PARSE_NOTE 审计用)
+    m = _DIV_PER_N.search(t)  # per-N 优先, 其次 per-1, 再次方案行四级阶梯
     if m:
         amount = round(float(m.group(2)) / float(m.group(1)), 10)
     else:
@@ -103,9 +121,31 @@ def _dividend(code, title, text):
         if m1:
             amount = float(m1.group(1))
         else:
-            mp = _DIV_PLAN.search(t)
-            if mp:
-                amount = round(float(mp.group(2)) / float(mp.group(1)), 10)
+            for pat in (_DIV_PLAN_A, _DIV_PLAN_B, _DIV_PLAN_C):
+                mp = pat.search(t)
+                if mp:
+                    n = 10.0 if pat is _DIV_PLAN_C else float(mp.group(1))
+                    raw = mp.group(2) if pat is not _DIV_PLAN_C else mp.group(1)
+                    v = float(raw)
+                    if 0 < v < 100:  # 元/10份值域护栏
+                        amount = round(v / n, 10)
+                        per10_note = raw
+                    break
+            if amount is None:  # L2 前向邻近: 窗口需分红语境, 净值/总额上下文跳过
+                ma = _DIV_PLAN_ANCHOR.search(t)
+                if ma:
+                    base = max(0, ma.start() - 60)
+                    w = t[base:ma.start()]
+                    if re.search("方案|分红|分配", w):
+                        for dm in _DEC_ISOLATED.finditer(w):
+                            # 上下文护栏用全文前缀(净值标签可能在窗口边界之外)
+                            if _DEC_BAD_CTX.search(t[:base + dm.start()]):
+                                continue
+                            v = float(dm.group(0))
+                            if 0 < v < 100:
+                                amount = round(v / float(ma.group(1)), 10)
+                                per10_note = dm.group(0)
+                            break
     note = None  # REIT 总额兜底: 不冒充每份金额, 留痕交 ETL 侧按份额数折算
     if amount is None:
         mr = _DIV_REIT.search(t)
@@ -125,6 +165,8 @@ def _dividend(code, title, text):
            "CONFIDENCE": "MEDIUM" if hit else "LOW"}
     if note:
         row["PARSE_NOTE"] = note
+    if per10_note:
+        row["PARSE_NOTE"] = f"{row.get('PARSE_NOTE') or ''};per10={per10_note}".lstrip(";")
     return [row]
 
 def _split(title, text):
