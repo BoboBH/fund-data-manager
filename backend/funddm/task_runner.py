@@ -58,6 +58,10 @@ TASK_REGISTRY: dict[str, dict] = {
         "argv": ["{python}", "-m", "funddm.cli", "manager-info-refresh"],
         "desc": "经理主档刷新(纯DB, 无HTTP)",
     },
+    "gaiyao_pipeline": {
+        "argv": ["{python}", "-m", "funddm.cli", "gaiyao-pipeline", "--days", "{days}"],
+        "desc": "市场全量概要解析(FA010070/80 概要更新公告; 台账防重复; days 如 10)",
+    },
     # ---- EM(天天基金)任务(2026-12-20): 源站限流任务, 全局单飞行兜底不可并发 ----
     "em_nav_daily": {
         "argv": ["{python}", "-m", "funddm.cli", "em-nav-daily", "--date", "{date}"],

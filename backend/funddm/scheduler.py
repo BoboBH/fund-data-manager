@@ -5,6 +5,7 @@
 - 23:00 nav_eid_em:   nav_daily(T,T-1) → em_nav_daily(T) → em_nav_daily(T-1)
 - 05:00 nav_eid_em:   nav_daily(T-1,T-2) → em_nav_daily(T-1) → em_nav_daily(T-2)
 - 08:00 mgr_change:   manager_change_pipeline(days=10)  (经理变更公告 T-10 窗口)
+- 10:00 gaiyao:       gaiyao_pipeline(days=10)          (概要更新公告 T-10 窗口)
   (EM 全量净值惯例 T+1 晚才齐, 双日拉保证收敛; T=最近交易日, chinese_calendar
   工作日−法定假日口径, 库数据未覆盖年份回退"工作日即交易日"并告警——节假日
   误判后果仅是多拉一次空快照, 无害)
@@ -109,6 +110,9 @@ CHAINS: list[dict] = [
     {"name": "manager_change_0800",
      "cron": {"hour": 8, "minute": 0},
      "jobs": [{"task": "manager_change_pipeline", "params": {"days": 10}}]},
+    {"name": "gaiyao_1000",
+     "cron": {"hour": 10, "minute": 0},
+     "jobs": [{"task": "gaiyao_pipeline", "params": {"days": 10}}]},
 ]
 
 
