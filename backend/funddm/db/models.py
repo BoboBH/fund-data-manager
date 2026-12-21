@@ -1,5 +1,5 @@
 """SQLAlchemy Core 表定义(11 张 eid_* 镜像表 + 份额主档 + 经理人员/管理公司落地表
-+ 通用处理台账 + 经理变更/申赎状态公告解析表, 与 alembic 0001-0013 DDL 一一对应)。
++ 通用处理台账 + 经理变更/申赎状态公告解析表 + 任务运行台账, 与 alembic 0001-0014 DDL 一一对应)。
 
 约定:
 - 列名用数据库大写原名;
@@ -348,5 +348,21 @@ t_em_fund_div = Table("em_fund_div", metadata,
     Column("PAY_DATE", Date),
     Column("PER_UNIT_DIV", Numeric(20, 8)),
     Column("SOURCE_YEAR", SmallInteger),
+    Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
+)
+
+# ---------- 任务运行状态表(API 启停任务台账, 0014 DDL 一一对应; task_runner 以
+# 本表为单飞行互斥依据: 同名任务同时仅允许一个 running) ----------
+
+t_task_run = Table("t_task_run", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("TASK_NAME", String(64), nullable=False),
+    Column("PID", Integer),
+    Column("STATUS", String(16), nullable=False),
+    Column("EXIT_CODE", Integer),
+    Column("STARTED_AT", TIMESTAMP, nullable=False),
+    Column("FINISHED_AT", TIMESTAMP),
+    Column("LOG_PATH", String(256)),
+    Column("PARAMS_JSON", Text),
     Column("TIME_ADD", TIMESTAMP), Column("TIME_UPDATE", TIMESTAMP),
 )
