@@ -151,6 +151,10 @@ def main():
                          help="天天基金网分红指定年份全量回补(真站, 限流; 2026约67页7分钟)")
     p21.add_argument("--year", nargs="+", type=int, required=True,
                      help="年份可多个, 如 2026 2025")
+    p21b = sub.add_parser("em-split-daily",
+                          help="天天基金网拆分/份额折算增量(dt=9, 限流): 当年拆分日降序"
+                               "翻页至回看水位线; 行ODKU幂等(UK 基金+拆分日+类型)")
+    p21b.add_argument("--lookback", type=int, default=10, help="回看天数(缺省10)")
     p22 = sub.add_parser("em-nav-history",
                          help="天天基金网按基金历史净值(真站, 限流): f10/lsjz 逐基金翻页(20行/页"
                               "服务端钳), 窗口 [--start,--end]; 逐行真实日期+当日申赎状态, 可升级"
@@ -273,8 +277,8 @@ def main():
         from funddm.pipelines.subs import subs_pipeline
         stats = subs_pipeline(engine, client, store, s, days=args.days,
                               start_date=args.start, end_date=args.end, limit=args.limit)
-    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-div-backfill", "em-nav-history",
-                      "em-div-history"):
+    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-split-daily", "em-div-backfill",
+                      "em-nav-history", "em-div-history"):
         from funddm.coord.ratelimit import LocalRateLimiter
         from funddm.em.client import EmClient
         em = EmClient(s, LocalRateLimiter(s.min_interval, s.max_interval),
@@ -285,6 +289,9 @@ def main():
         elif args.cmd == "em-div-daily":
             from funddm.em.div import em_div_daily
             stats = em_div_daily(engine, em, store, s, lookback_days=args.lookback)
+        elif args.cmd == "em-split-daily":
+            from funddm.em.split import em_split_daily
+            stats = em_split_daily(engine, em, store, s, lookback_days=args.lookback)
         elif args.cmd == "em-div-backfill":
             from funddm.em.div import em_div_backfill
             stats = em_div_backfill(engine, em, store, s, years=args.year)

@@ -67,6 +67,10 @@ TASK_REGISTRY: dict[str, dict] = {
         "argv": ["{python}", "-m", "funddm.cli", "em-div-daily", "--lookback", "{lookback}"],
         "desc": "EM分红增量(除息日降序至水位线; lookback 天数如 10)",
     },
+    "em_split_daily": {
+        "argv": ["{python}", "-m", "funddm.cli", "em-split-daily", "--lookback", "{lookback}"],
+        "desc": "EM拆分/份额折算增量(dt=9; 拆分日降序至水位线; lookback 天数如 10)",
+    },
     "em_nav_history": {
         "argv": ["{python}", "-m", "funddm.cli", "em-nav-history",
                  "--fund-code", "{codes}", "--start", "{start}", "--end", "{end}"],
