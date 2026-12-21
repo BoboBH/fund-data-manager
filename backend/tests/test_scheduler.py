@@ -112,3 +112,18 @@ def test_run_chain_busy_skips_job():
     assert [c[0] for c in runner.calls] == ["nav_daily"]  # 忙的 em 任务跳过, 链继续
     assert results[1]["status"] == "SKIPPED_BUSY"
     assert results[2]["status"] == "SKIPPED_BUSY"
+
+
+def test_parse_stats_from_log_tail():
+    # 真实日志形态: stats dict repr(单引号) 可能前有进度行、后有 warning 行
+    from funddm.scheduler import parse_stats_from_log_tail
+    tail = ("#8 1.958 Looking in indexes: ...\n"
+            "{'requests': 5, 'rows': 500, 'pages_failed': [], 'status': 'DONE', 'error': None}\n"
+            "FutureWarning: The `fitz` API is deprecated\n")
+    stats = parse_stats_from_log_tail(tail)
+    assert stats and stats["status"] == "DONE"
+    # 无 stats 行 → None
+    assert parse_stats_from_log_tail("only warnings\n") is None
+    # 非法字典行跳过继续找
+    tail2 = "{'broken': 1}\n{'status': 'FAILED', 'error': 'x'}\n"
+    assert parse_stats_from_log_tail(tail2)["status"] == "FAILED"

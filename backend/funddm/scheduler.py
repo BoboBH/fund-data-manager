@@ -115,9 +115,23 @@ def _default_runner(engine, task, params) -> dict:
     return start_task(engine, task, params)
 
 
+def parse_stats_from_log_tail(tail: str) -> dict | None:
+    """日志尾部找末条 stats 字典行并解析。CLI 打印的是 Python dict repr
+    (单引号), 必须 ast.literal_eval——json.loads 只认双引号必失败。"""
+    import ast
+    for line in reversed([l for l in tail.splitlines() if l.strip()]):
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                return ast.literal_eval(s)
+            except (ValueError, SyntaxError, MemoryError):
+                continue
+    return None
+
+
 def _default_poller(engine, task, handle: dict, timeout_s: float = 2700,
                     sleep=time.sleep) -> dict:
-    """轮询任务退出并读日志末行 stats JSON(status 字段为准, EXIT_CODE 恒 null)。"""
+    """轮询任务退出并读日志末行 stats(status 字段为准, EXIT_CODE 恒 null)。"""
     from funddm.task_runner import task_status, tail_log
     waited = 0.0
     while True:
@@ -129,16 +143,8 @@ def _default_poller(engine, task, handle: dict, timeout_s: float = 2700,
             return {"status": "FAILED_TIMEOUT", "log": handle.get("log", "")}
         sleep(15)
         waited += 15
-    tail = tail_log(handle["log"], tail=8)
-    for line in reversed([l for l in tail.splitlines() if l.strip()]):
-        s = line.strip().strip("[]()' ")
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                stats = json.loads(s)
-                return {"status": stats.get("status", "UNKNOWN"), "log": handle["log"]}
-            except json.JSONDecodeError:
-                continue
-    return {"status": "UNKNOWN", "log": handle["log"]}
+    stats = parse_stats_from_log_tail(tail_log(handle["log"], tail=8))
+    return {"status": (stats or {}).get("status", "UNKNOWN"), "log": handle["log"]}
 
 
 def run_chain(engine, jobs: list[dict], now: dt.datetime | None = None, *,
