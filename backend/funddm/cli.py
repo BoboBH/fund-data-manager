@@ -302,9 +302,9 @@ def main():
         from funddm.pipelines.fund_rpt import EidFundRptPipeline, REPORT_CODES
         codes = split_codes(args.fund_code) if args.fund_code else list(REPORT_CODES)
         pipe = EidFundRptPipeline(engine, client, store, s,
-                                  codes=["FB030020", "FB030030"],
-                                  fund_codes=codes,
-                                  xbrl_backfill=not args.no_backfill)
+                                  codes=["FB030010", "FB030020", "FB030030",
+                                         "FB030040"],
+                                  fund_codes=codes)
         stats = pipe.run(start_date=args.start, end_date=args.end,
                          limit=args.limit)
     elif args.cmd == "subs-pipeline":

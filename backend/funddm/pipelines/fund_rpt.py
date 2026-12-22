@@ -16,7 +16,7 @@ import logging
 
 import sqlalchemy as sa
 
-from funddm.collectors.xbrl_ids import backfill_xbrl_ids
+from funddm.collectors.xbrl_ids import fetch_xbrl_rows
 from funddm.eid.endpoints import ENDPOINTS
 from funddm.eid.fund_rpt_xbrl import parse_instance
 from funddm.pipelines.document_base import DocumentPipeline
@@ -105,34 +105,56 @@ class EidFundRptPipeline(DocumentPipeline):
     summary_keys = ("statements", "metric_rows", "noevent")  # 预置 0
 
     def __init__(self, engine, client, store, settings, codes=None,
-                 fund_codes: list[str] | None = None,
-                 xbrl_backfill: bool = True):
+                 fund_codes: list[str] | None = None):
         super().__init__(engine, client, store, settings)
         self.codes = list(codes) or list(REPORT_CODES)
         self.fund_codes = fund_codes
-        self.xbrl_backfill = xbrl_backfill
+        self._fid_cache: dict[str, int | None] = {}
+
+    def _fid(self, fund_code: str) -> int | None:
+        """fund_code → eid_fund_info.EID_FUND_ID(缓存; 未入档基金返回 None)。"""
+        if fund_code not in self._fid_cache:
+            with self.engine.begin() as c:
+                self._fid_cache[fund_code] = c.execute(sa.text(
+                    "SELECT EID_FUND_ID FROM eid_fund_info WHERE FUND_CODE=:c "
+                    "LIMIT 1"), {"c": fund_code}).scalar()
+        return self._fid_cache[fund_code]
 
     def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
-        return self._scan_bulletins(self.codes, start_date, end_date,
-                                    fund_codes=self.fund_codes)
+        """扫描源 = advanced_search_xbrl.do(XBRL 搜索)——不依赖公告索引
+        (eid_bulletin 对 2026 季报存在覆盖缝隙, 2026-12-22 对账实证);
+        逐码逐窗口取实例行 → 定向基金过滤 → 基类行契约(dict)。"""
+        out: list[dict] = []
+        seen: set[int] = set()
+        for code in self.codes:
+            for r in fetch_xbrl_rows(self.client, code, start_date, end_date):
+                uid = r.get("uploadInfoId")
+                fcode = r.get("fundCode")
+                if not uid or (self.fund_codes and fcode not in self.fund_codes) \
+                        or uid in seen:
+                    continue
+                seen.add(uid)
+                out.append({
+                    "ANNOUNCE_DETAIL_ID": uid,       # 源锚=XBRL uploadInfoId
+                    "UPLOAD_INFO_ID": uid,
+                    "FUND_ID": self._fid(fcode),
+                    "FUND_CODE": fcode,
+                    "REPORT_CODE": code,
+                    "REPORT_NAME": r.get("reportDesp"),
+                    "UPLOAD_DATE": r.get("uploadDate"),
+                    "XBRL_INSTANCE_ID": uid,          # XBRL 优先标记
+                    "XBRL_PATH": None, "PDF_PATH": None, "DONE_SEEN": False,
+                })
+                if limit is not None and len(out) >= limit:
+                    return out
+        return out
 
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
-        return {"start": start_date, "end": end_date, "limit": limit,
+        return {"start": start_date, "limit": limit,
                 "fund_codes": self.fund_codes}
 
     def prefer_xbrl(self, row: dict) -> bool:
         return bool(row.get("XBRL_INSTANCE_ID"))
-
-    def run(self, start_date: str, end_date: str | None = None,
-            limit: int | None = None) -> dict:
-        """基类模板前置: XBRL 实例 id 回填(按码按窗口, ODKU 幂等)。"""
-        if self.xbrl_backfill:
-            try:
-                backfill_xbrl_ids(self.engine, self.client, self.codes,
-                                  start_date, end_date or start_date)
-            except Exception:  # noqa: BLE001 — 回填失败不阻断(用已有 id 继续)
-                log.exception("xbrl id backfill failed — continue")
-        return super().run(start_date, end_date, limit=limit)
 
     def _valid_xbrl(self, content: bytes) -> bool:
         if not content or len(content) < 1024:
