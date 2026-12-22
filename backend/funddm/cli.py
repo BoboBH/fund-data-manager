@@ -298,6 +298,15 @@ def main():
         from funddm.pipelines.manager_change import manager_change_pipeline
         stats = manager_change_pipeline(engine, client, store, s, days=args.days,
                                         start_date=args.start, end_date=args.end, limit=args.limit)
+    elif args.cmd == "fund-rpt-parse":
+        from funddm.pipelines.fund_rpt import EidFundRptPipeline, REPORT_CODES
+        codes = split_codes(args.fund_code) if args.fund_code else list(REPORT_CODES)
+        pipe = EidFundRptPipeline(engine, client, store, s,
+                                  codes=["FB030020", "FB030030"],
+                                  fund_codes=codes,
+                                  xbrl_backfill=not args.no_backfill)
+        stats = pipe.run(start_date=args.start, end_date=args.end,
+                         limit=args.limit)
     elif args.cmd == "subs-pipeline":
         from funddm.pipelines.subs import subs_pipeline
         stats = subs_pipeline(engine, client, store, s, days=args.days,
@@ -321,16 +330,6 @@ def main():
         elif args.cmd == "em-split-backfill-all":
             from funddm.em.split import em_split_backfill_all
             stats = em_split_backfill_all(engine, em, store, s, max_pages=args.max_pages)
-        elif args.cmd == "fund-rpt-parse":
-            from funddm.pipelines.fund_rpt import EidFundRptPipeline
-            codes = split_codes(args.fund_code) if args.fund_code else list(
-                __import__("funddm.pipelines.fund_rpt", fromlist=["REPORT_CODES"]).REPORT_CODES)
-            pipe = EidFundRptPipeline(engine, client, store, s,
-                                      codes=["FB030020", "FB030030"],
-                                      fund_codes=codes,
-                                      xbrl_backfill=not args.no_backfill)
-            stats = pipe.run(start_date=args.start, end_date=args.end,
-                             limit=args.limit)
         elif args.cmd == "em-div-backfill":
             from funddm.em.div import em_div_backfill
             stats = em_div_backfill(engine, em, store, s, years=args.year)
