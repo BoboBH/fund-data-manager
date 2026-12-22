@@ -66,6 +66,11 @@ TASK_REGISTRY: dict[str, dict] = {
         "argv": ["{python}", "-m", "funddm.cli", "gaiyao-pipeline", "--days", "{days}"],
         "desc": "市场全量概要解析(FA010070/80 概要更新公告; 台账防重复; days 如 10)",
     },
+    "fund_rpt_parse": {
+        "argv": ["{python}", "-m", "funddm.cli", "fund-rpt-parse", "--start",
+                 "{start}", "--end", "{end}"],
+        "desc": "EID 季报/年报解析(XBRL优先, 五表落地; start/end 扫描窗口)",
+    },
     "subs_pipeline": {
         "argv": ["{python}", "-m", "funddm.cli", "subs-pipeline", "--days", "{days}"],
         "desc": "申赎状态公告(FC190090/100/110 三类; 台账防重复; days 如 10)",

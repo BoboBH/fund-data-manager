@@ -157,6 +157,17 @@ def main():
                           help="天天基金网拆分/份额折算增量(dt=9, 限流): 当年拆分日降序"
                                "翻页至回看水位线; 行ODKU幂等(UK 基金+拆分日+类型)")
     p21b.add_argument("--lookback", type=int, default=10, help="回看天数(缺省10)")
+    p21d = sub.add_parser("fund-rpt-parse",
+                          help="EID 季报/年报解析(XBRL优先): 扫描FB030020/30定期报告公告"
+                               "(台账防重)→XBRL实例页结构化解析→落地eid_fund_rpt_*五表"
+                               "(statement/metric/holding/alloc/perf); 无XBRL实例→noevent留痕")
+    p21d.add_argument("--fund-code", nargs="*", default=None,
+                      help="定向基金代码(可多个, E2E默认9只类型覆盖基金)")
+    p21d.add_argument("--start", default="2026-01-01", help="扫描窗口起点 YYYY-MM-DD")
+    p21d.add_argument("--end", default=None, help="扫描窗口终点 YYYY-MM-DD(缺省今日)")
+    p21d.add_argument("--limit", type=int, default=None, help="本次最多处理份数")
+    p21d.add_argument("--no-backfill", action="store_true",
+                      help="跳过 XBRL 实例 id 回填(用既有 id)")
     p21c = sub.add_parser("em-split-backfill-all",
                           help="天天基金网拆分/折算全量回补(权威模式): 无 year 过滤完整视图"
                                "单遍爬取(按年过滤与拆分日不对齐会漏, 2026-12-22 对账实证)")
@@ -310,6 +321,16 @@ def main():
         elif args.cmd == "em-split-backfill-all":
             from funddm.em.split import em_split_backfill_all
             stats = em_split_backfill_all(engine, em, store, s, max_pages=args.max_pages)
+        elif args.cmd == "fund-rpt-parse":
+            from funddm.pipelines.fund_rpt import EidFundRptPipeline
+            codes = split_codes(args.fund_code) if args.fund_code else list(
+                __import__("funddm.pipelines.fund_rpt", fromlist=["REPORT_CODES"]).REPORT_CODES)
+            pipe = EidFundRptPipeline(engine, client, store, s,
+                                      codes=["FB030020", "FB030030"],
+                                      fund_codes=codes,
+                                      xbrl_backfill=not args.no_backfill)
+            stats = pipe.run(start_date=args.start, end_date=args.end,
+                             limit=args.limit)
         elif args.cmd == "em-div-backfill":
             from funddm.em.div import em_div_backfill
             stats = em_div_backfill(engine, em, store, s, years=args.year)

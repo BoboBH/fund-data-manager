@@ -1,0 +1,230 @@
+"""EID 季报/年报解析 pipeline(EidFundRptPipeline, 2026-12-22)。
+
+扫描 eid_bulletin 定期报告公告(FB030020/FB030030 季报族, 可扩 HY/FY 码; 可
+fund_codes 定向)→ XBRL 优先(advanced_search_xbrl 回填 XBRL_INSTANCE_ID →
+instance_html_view 结构化实例页直读, 零 PDF 下载)→ 解析落地 eid_fund_rpt_*
+五表(statement/metric/holding/alloc/perf, BULLETIN_ID 先删后插)→ 台账 DONE。
+无 XBRL 实例的公告: 台账 DONE + noevent 留痕(不下载 PDF, 用户指定避免)。
+
+落地表(backend/sql/eid_fund_rpt_*.sql, 【EID数据源表】)与解析器
+funddm/eid/fund_rpt_xbrl.parse_instance 见各文件设计说明。
+台账: PROCESS_TYPE='fund_rpt_parse', TARGET_ID=公告明细 id。
+"""
+from __future__ import annotations
+
+import logging
+
+import sqlalchemy as sa
+
+from funddm.collectors.xbrl_ids import backfill_xbrl_ids
+from funddm.eid.endpoints import ENDPOINTS
+from funddm.eid.fund_rpt_xbrl import parse_instance
+from funddm.pipelines.document_base import DocumentPipeline
+
+log = logging.getLogger("funddm.pipelines.fund_rpt")
+
+PROCESS_TYPE = "fund_rpt_parse"
+DOMAIN = "xbrl_instance"                    # 与 manager/dividend XBRL 归档同域
+BATCH_DOMAIN = "fund_rpt_pipeline"
+REPORT_CODES = ("FB030020", "FB030030")     # 季报族; HY/FY 码待探明后扩充
+
+INS_STATEMENT = sa.text(
+    "INSERT INTO eid_fund_rpt_statement "
+    "(BULLETIN_ID, EID_FUND_ID, RPT_TYPE, PERIOD_START, PERIOD_END, "
+    "ANNOUNCE_DATE, TITLE, SRC_PDF_RAW_PATH) "
+    "VALUES (:BULLETIN_ID, :EID_FUND_ID, :RPT_TYPE, :PERIOD_START, :PERIOD_END, "
+    ":ANNOUNCE_DATE, :TITLE, :SRC_PDF_RAW_PATH)")
+INS_METRIC = sa.text(
+    "INSERT INTO eid_fund_rpt_metric (STATEMENT_ID, CLASS_CODE, PROFIT_REALIZED, "
+    "PROFIT_PERIOD, AVG_PROFIT_PER_SHARE, TNA_CLASS, NAV_END, SHARES_BEGIN, "
+    "SHARES_END, PURCH_SHARES, REDEM_SHARES) VALUES (:STATEMENT_ID, :CLASS_CODE, "
+    ":PROFIT_REALIZED, :PROFIT_PERIOD, :AVG_PROFIT_PER_SHARE, :TNA_CLASS, "
+    ":NAV_END, :SHARES_BEGIN, :SHARES_END, :PURCH_SHARES, :REDEM_SHARES)")
+INS_HOLDING = sa.text(
+    "INSERT INTO eid_fund_rpt_holding (STATEMENT_ID, ASSET_TYPE, SYMBOL, NAME, "
+    "RANK, QUANTITY, MKT_VALUE, PCT_TNA) VALUES (:STATEMENT_ID, :ASSET_TYPE, "
+    ":SYMBOL, :NAME, :RANK, :QUANTITY, :MKT_VALUE, :PCT_TNA)")
+INS_ALLOC = sa.text(
+    "INSERT INTO eid_fund_rpt_alloc (STATEMENT_ID, ASSET_CLASS, ITEM_NAME, "
+    "AMOUNT, PCT_ASSET, PCT_TNA) VALUES (:STATEMENT_ID, :ASSET_CLASS, "
+    ":ITEM_NAME, :AMOUNT, :PCT_ASSET, :PCT_TNA)")
+INS_PERF = sa.text(
+    "INSERT INTO eid_fund_rpt_perf (STATEMENT_ID, CLASS_CODE, STAGE, NAV_RET, "
+    "NAV_STD, BENCH_RET, BENCH_STD) VALUES (:STATEMENT_ID, :CLASS_CODE, "
+    ":STAGE, :NAV_RET, :NAV_STD, :BENCH_RET, :BENCH_STD)")
+
+DEL_CHILDREN = sa.text(
+    "DELETE FROM {tbl} WHERE STATEMENT_ID IN "
+    "(SELECT ID FROM eid_fund_rpt_statement WHERE BULLETIN_ID=:b)")
+
+
+def _period_start(period_end: str, rpt_type: str) -> str | None:
+    """季末/年末日 → 报告期起始日(Qn=对应日历季首日; HY=上半年首日; FY=上年首日)。"""
+    try:
+        year = int(period_end[:4])
+    except ValueError:
+        return None
+    if rpt_type in ("Q1", "Q2", "Q3", "Q4"):
+        return f"{year}{_Q_START[int(rpt_type[1])]}"
+    if rpt_type == "HY":
+        return f"{year}-01-01"
+    if rpt_type == "FY":
+        return f"{year - 1}-01-01"
+    return None
+
+
+_Q_START = {1: "-01-01", 2: "-04-01", 3: "-07-01", 4: "-10-01"}
+
+
+def _mk_statement(row: dict, parsed: dict) -> dict:
+    st = parsed["statement"]
+    pe = st["period_end"]
+    return {
+        "BULLETIN_ID": row["ANNOUNCE_DETAIL_ID"],
+        "EID_FUND_ID": row.get("FUND_ID"),  # 基类扫描列: EID 基金 id
+        "RPT_TYPE": st["rpt_type"],
+        "PERIOD_START": _period_start(pe, st["rpt_type"]),
+        "PERIOD_END": pe,
+        "ANNOUNCE_DATE": st.get("announce_date") or None,
+        "TITLE": st.get("title"),
+        "SRC_PDF_RAW_PATH": row.get("PDF_PATH"),
+    }
+
+
+class EidFundRptPipeline(DocumentPipeline):
+    """FB030020/30 定期报告: 基类负责扫描/台账/XBRL 确保/失败隔离, 本类只做
+    季报解析业务(XBRL-only, 不下载 PDF——用户指定)。"""
+
+    ledger_type = PROCESS_TYPE
+    domain = DOMAIN
+    batch_domain = BATCH_DOMAIN
+    success_key = "statements"
+    summary_keys = ("statements", "metric_rows", "noevent")  # 预置 0
+
+    def __init__(self, engine, client, store, settings, codes=None,
+                 fund_codes: list[str] | None = None,
+                 xbrl_backfill: bool = True):
+        super().__init__(engine, client, store, settings)
+        self.codes = list(codes) or list(REPORT_CODES)
+        self.fund_codes = fund_codes
+        self.xbrl_backfill = xbrl_backfill
+
+    def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
+        return self._scan_bulletins(self.codes, start_date, end_date,
+                                    fund_codes=self.fund_codes)
+
+    def batch_scope(self, start_date: str, limit: int | None) -> dict:
+        return {"start": start_date, "end": end_date, "limit": limit,
+                "fund_codes": self.fund_codes}
+
+    def prefer_xbrl(self, row: dict) -> bool:
+        return bool(row.get("XBRL_INSTANCE_ID"))
+
+    def run(self, start_date: str, end_date: str | None = None,
+            limit: int | None = None) -> dict:
+        """基类模板前置: XBRL 实例 id 回填(按码按窗口, ODKU 幂等)。"""
+        if self.xbrl_backfill:
+            try:
+                backfill_xbrl_ids(self.engine, self.client, self.codes,
+                                  start_date, end_date or start_date)
+            except Exception:  # noqa: BLE001 — 回填失败不阻断(用已有 id 继续)
+                log.exception("xbrl id backfill failed — continue")
+        return super().run(start_date, end_date, limit=limit)
+
+    def _valid_xbrl(self, content: bytes) -> bool:
+        if not content or len(content) < 1024:
+            return False
+        return "主要财务指标" in content.decode("utf-8", errors="replace")
+
+    def _ensure_xbrl_html(self, row: dict) -> tuple[str | None, str | None]:
+        """确保单份公告的 XBRL 实例视图 HTML 可得, 返回 (html, 审计 URL)。
+        在盘复用 → 下载(instance_html_view, 校验失败重下 1 次)→ 归档登记+
+        回填 eid_bulletin.XBRL_PATH; 无 id/失败 → (None, None)。异常不外抛。"""
+        iid, udid = row.get("XBRL_INSTANCE_ID"), row["ANNOUNCE_DETAIL_ID"]
+        url = (f"{self.settings.base_url}{ENDPOINTS['xbrl_view']}"
+               f"?instanceid={iid}&uploadInfoDetailId={udid}") if iid else None
+        xp = row.get("XBRL_PATH")
+        if xp and (self.store.root / xp).is_file():
+            return (self.store.root / xp).read_text(encoding="utf-8",
+                                                    errors="replace"), url
+        if not iid:
+            return None, None
+        params = {"instanceid": iid, "uploadInfoDetailId": udid}
+        try:
+            res = self.client.get(ENDPOINTS["xbrl_view"], params)
+            if not self._valid_xbrl(res.content):
+                res = self.client.get(ENDPOINTS["xbrl_view"], params)
+            if not self._valid_xbrl(res.content):
+                return None, None
+            stored = self.store.save(DOMAIN, f"{iid}.html", res.content, meta={
+                "url": self.settings.base_url + ENDPOINTS["xbrl_view"],
+                "params": params, "http_status": res.status_code,
+                "content_type": res.content_type})
+            with self.engine.begin() as c:
+                c.execute(sa.text(
+                    "INSERT INTO eid_raw_fetch_catalog (BATCH_ID, DOMAIN, ENDPOINT, "
+                    "PARAM_JSON, URL, HTTP_STATUS, CONTENT_TYPE, CONTENT_BYTES, "
+                    "RAW_PATH, FETCHED_AT) SELECT :b, 'xbrl_instance', :ep, :pj, "
+                    ":u, :st, :ct, :cb, :rp, NOW() WHERE NOT EXISTS (SELECT 1 FROM "
+                    "eid_raw_fetch_catalog WHERE DOMAIN='xbrl_instance' AND "
+                    "RAW_PATH=:rp)"),
+                    {"b": getattr(self, "_batch_id", None) or "manual", "ep":
+                     ENDPOINTS["xbrl_view"], "pj": '{"instanceid": %d}' % iid,
+                     "u": url, "st": res.status_code, "ct": res.content_type,
+                     "cb": len(res.content), "rp": stored.rel_path})
+                c.execute(sa.text("UPDATE eid_bulletin SET XBRL_PATH=:p "
+                                  "WHERE UPLOAD_INFO_DETAIL_ID=:u"),
+                          {"p": stored.rel_path, "u": udid})
+            return (res.content.decode("utf-8", errors="replace"), url)
+        except Exception:  # noqa: BLE001 — client 内部已重试; XBRL 失败降级
+            log.exception("xbrl view fetch failed fund=%s iid=%s", udid, iid)
+            return None, None
+
+    def process_doc(self, row: dict, text: str | None) -> dict:
+        """季报业务(XBRL-only): 实例页解析 → 五表先删后插 → DONE 台账。
+        无 XBRL 实例 → DONE(noevent) 留痕, 不产数据行、不下载 PDF。"""
+        bid = row["ANNOUNCE_DETAIL_ID"]
+        html, _ = self._ensure_xbrl_html(row)
+        parsed = parse_instance(html) if html else None
+        if not parsed or not parsed.get("metric"):
+            with self.engine.begin() as c:
+                self._ledger(c, str(bid), "DONE", "noevent:无XBRL实例或解析为空")
+            return {"noevent": 1}
+
+        st_row = _mk_statement(row, parsed)
+        with self.engine.begin() as c:
+            for tbl in ("eid_fund_rpt_holding", "eid_fund_rpt_alloc",
+                        "eid_fund_rpt_perf", "eid_fund_rpt_metric"):
+                c.execute(DEL_CHILDREN.format(tbl=tbl), {"b": bid})
+            c.execute(sa.text("DELETE FROM eid_fund_rpt_statement WHERE BULLETIN_ID=:b"),
+                      {"b": bid})
+            c.execute(INS_STATEMENT, st_row)
+            sid = c.execute(sa.text("SELECT ID FROM eid_fund_rpt_statement "
+                                    "WHERE BULLETIN_ID=:b"), {"b": bid}).scalar()
+
+            def _bind(m: dict) -> dict:
+                # 参数归一: 解析器 dict 缺键 → None(INSERT 全列命名参数)
+                return {"STATEMENT_ID": sid, "CLASS_CODE": m.get("CLASS_CODE", ""),
+                        "PROFIT_REALIZED": m.get("PROFIT_REALIZED"),
+                        "PROFIT_PERIOD": m.get("PROFIT_PERIOD"),
+                        "AVG_PROFIT_PER_SHARE": m.get("AVG_PROFIT_PER_SHARE"),
+                        "TNA_CLASS": m.get("TNA_CLASS"), "NAV_END": m.get("NAV_END"),
+                        "SHARES_BEGIN": m.get("SHARES_BEGIN"),
+                        "SHARES_END": m.get("SHARES_END"),
+                        "PURCH_SHARES": m.get("PURCH_SHARES"),
+                        "REDEM_SHARES": m.get("REDEM_SHARES")}
+
+            c.execute(INS_METRIC, [_bind(m) for m in parsed["metric"]])
+            if parsed.get("holding"):
+                c.execute(INS_HOLDING, [_bind(m) for m in parsed["holding"]])
+            if parsed.get("alloc"):
+                c.execute(INS_ALLOC, [_bind(m) for m in parsed["alloc"]])
+            if parsed.get("perf"):
+                c.execute(INS_PERF, [_bind(m) for m in parsed["perf"]])
+            self._ledger(c, str(bid), "DONE",
+                         f"statements:1 metric:{len(parsed['metric'])} "
+                         f"holding:{len(parsed['holding'])} "
+                         f"alloc:{len(parsed['alloc'])} perf:{len(parsed['perf'])} "
+                         f"src:XBRL")
+        return {"statements": 1,
+                "metric_rows": len(parsed["metric"])}
