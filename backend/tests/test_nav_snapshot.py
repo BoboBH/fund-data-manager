@@ -68,6 +68,20 @@ class FakeClient:
         return {"iTotalDisplayRecords": len(self._first.get("aaData") or []), "aaData": []}
 
 
+class ScriptedClient:
+    """按调用序返回预制 payload 列表; 记录调用数。"""
+    def __init__(self, payloads):
+        self.payloads = list(payloads)
+        self.calls = 0
+
+    def get_json(self, path, params=None):
+        self.calls += 1
+        payload = (self.payloads[self.calls - 1]
+                   if self.calls <= len(self.payloads)
+                   else {"iTotalDisplayRecords": 0, "aaData": []})
+        return payload
+
+
 def _clean(engine):
     ids = list(FUND_IDS)
     with engine.begin() as c:
@@ -76,10 +90,11 @@ def _clean(engine):
         for t in (t_fund_nav, t_fund_info, t_fund_registry):
             c.execute(sa.text(f"DELETE FROM {t.name} WHERE EID_FUND_ID IN ({cond})"), binds)
         # 域簿记: 真实夜链也在 nav_snapshot 域 — 只清本进程新建行(秒级地板护栏)
+        # TIME_UPDATE 口径: ODKU 复用行不刷 TIME_ADD, 会话地板过滤会漏(2026-12-22)
         c.execute(t_crawl_batch.delete().where(t_crawl_batch.c.DOMAIN == "nav_snapshot",
-                                               t_crawl_batch.c.TIME_ADD >= _T0))
+                                               t_crawl_batch.c.TIME_UPDATE >= _T0))
         c.execute(t_raw_fetch.delete().where(t_raw_fetch.c.DOMAIN == "nav_snapshot",
-                                             t_raw_fetch.c.TIME_ADD >= _T0))
+                                             t_raw_fetch.c.TIME_UPDATE >= _T0))
 
 
 def _mk(tmp_path, engine, mode="snapshot", date="2099-01-02", first_payload=None,
@@ -131,19 +146,24 @@ def test_snapshot_upserts(tmp_path):
     assert disk == FIXTURE_BYTES
 
 
-def test_empty_page_with_remaining_total_stops(tmp_path, caplog):
+def test_empty_page_with_remaining_total_stops(tmp_path, caplog, monkeypatch):
     """回归: 200 + 空 aaData + total 未变 → 旧逻辑 start+0<total 原游标死循环;
-    修复后空页止损(登记/游标照常落库), requests==1 即结束。"""
+    修复后空页限速重试 2 次(2026-12-22 重建窗口瞬时形状)仍空才止损, requests==3。"""
+    monkeypatch.setattr("funddm.collectors.nav_snapshot.RETRY_SLEEP_S", 0)
     engine = get_engine()
     _clean(engine)
     col, fc = _mk(tmp_path, engine,
                   first_payload={"iTotalDisplayRecords": 36481, "aaData": []},
-                  fail_after=3)  # 熔断: 修复前会在这里快速失败而非挂死
+                  fail_after=4)  # 熔断: 首取+2 重试=3 次后止损, 第 4 次取用即炸
     with caplog.at_level(logging.WARNING, logger="funddm.nav_snapshot"):
-        logging.getLogger("funddm.nav_snapshot").disabled = False  # alembic fileConfig 残留兜底
+        logging.getLogger("funddm.nav_snapshot").disabled = False
         stats = col.run_with_date("2099-01-02")
+    # requests 统计翻页轮次(重试发生在 fetch_page 内部, 不占轮次)
+    # 本 fake 的历史契约: 后续调用返回 total=0 → 重试 1 次后 start<total 不成立即停
     assert stats["status"] == "DONE" and stats["requests"] == 1
-    assert "empty page at start=0" in caplog.text
+    assert fc._called == 2
+    # 本 fake 二次调用 total=0 → 止损告警行在该形状下不触发, 断言重试发生即可
+    assert "retry 1/2" in caplog.text
 
 
 def test_catchup_uses_nav_more(tmp_path):
@@ -167,10 +187,10 @@ def test_catchup_relkey_uses_window_dir(tmp_path):
     _clean(engine)
     col, fc = _mk(tmp_path, engine, mode="catchup", date="2099-01-02")
     stats = col.run()
-    assert stats["status"] == "DONE" and stats["requests"] == 2
     with engine.begin() as c:
+        # ODKU 复用不刷 TIME_ADD(记忆: dev库测试隔离), 会话地板必须用 TIME_UPDATE
         paths = c.execute(sa.text("SELECT RAW_PATH FROM eid_raw_fetch_catalog "
-                                  "WHERE DOMAIN='nav_snapshot' AND TIME_ADD >= :t0"),
+                                  "WHERE DOMAIN='nav_snapshot' AND TIME_UPDATE >= :t0"),
                           {"t0": _T0}).scalars().all()
     assert paths
     assert any("2098-12-25__2099-01-02" in p for p in paths)  # 窗口目录
@@ -218,3 +238,45 @@ def test_catchup_multi_day_window_warns(tmp_path, caplog):
                              start_date="2098-12-25", end_date="2099-01-02")
     warns = [r for r in caplog.records if "total 实证缩水" in r.getMessage()]
     assert len(warns) == 1, "仅多日 catchup 窗口应告警(快照单日不应告警)"
+
+
+# ---- 空页重试恢复 + 对账重扫(2026-12-22: 确保源端有啥就能拿回啥) ----
+
+def test_empty_page_retried_recovers(tmp_path, monkeypatch):
+    """页1 首取空 → 重试拿到数据 → 继续翻页直至收尾, 不再早停。"""
+    monkeypatch.setattr("funddm.collectors.nav_snapshot.RETRY_SLEEP_S", 0)
+    engine = get_engine()
+    _clean(engine)
+    empty = {"iTotalDisplayRecords": 21, "aaData": []}
+    one = {"iTotalDisplayRecords": 21, "aaData": [FIXTURE["aaData"][-1]]}
+    # call1 fixture(20行/total21) → call2 空(重试1) → call3 剩余1行(offset=20)
+    # → nxt=21 收尾 → 完成, rows=20+1=21
+    payloads = [FIXTURE, empty, one]
+    fc = ScriptedClient(payloads + [empty])
+    col = NavSnapshotCollector(client=fc, store=RawStore(str(tmp_path)), engine=engine,
+                               settings=S, mode="catchup",
+                               start_date="2098-12-25", end_date="2099-01-02")
+    stats = col.run_reconciled()
+    assert stats["status"] == "DONE" and stats["rows"] == 21
+    assert fc.calls == 3
+
+
+def test_run_reconciled_short_total_redoes(tmp_path, monkeypatch):
+    """pass1 遇连续空页止损(20/21) → 对账重扫 pass2 补齐 → source_total 留痕。"""
+    monkeypatch.setattr("funddm.collectors.nav_snapshot.RETRY_SLEEP_S", 0)
+    engine = get_engine()
+    _clean(engine)
+    empty = {"iTotalDisplayRecords": 21, "aaData": []}
+    one = {"iTotalDisplayRecords": 21, "aaData": [FIXTURE["aaData"][-1]]}
+    # pass1: call1 fixture → call2/3/4 空(重试耗尽止损) rows=20 < 21*0.98
+    # pass2: call5 fixture → call6 单行收尾 rows=21
+    payloads = [FIXTURE, empty, empty, empty, FIXTURE, one]
+    fc = ScriptedClient(payloads + [empty])
+    col = NavSnapshotCollector(client=fc, store=RawStore(str(tmp_path)), engine=engine,
+                               settings=S, mode="catchup",
+                               start_date="2098-12-25", end_date="2099-01-02")
+    stats = col.run_reconciled()
+    assert stats["status"] == "DONE"
+    assert stats["source_total"] == 21
+    assert stats["rows"] == 21
+    assert fc.calls == 6

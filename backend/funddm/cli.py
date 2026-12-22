@@ -214,7 +214,8 @@ def main():
         while _d <= _d1:
             _ds = _d.isoformat()
             r = NavSnapshotCollector(client=client, store=store, engine=engine, settings=s,
-                                     mode="catchup", start_date=_ds, end_date=_ds).run()
+                                     mode="catchup", start_date=_ds,
+                                     end_date=_ds).run_reconciled()
             stats["days"][_ds] = {"rows": r.get("rows"), "status": r.get("status"),
                                   "error": r.get("error")}
             stats["rows"] += r.get("rows", 0) or 0

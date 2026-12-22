@@ -19,12 +19,16 @@
 """
 from __future__ import annotations
 import logging
+import time
 
 from funddm.collectors.base import PagedCollector
 from funddm.db.dao import insert_rows
 from funddm.db.models import t_fund_nav, t_fund_info, t_fund_registry
 from funddm.eid.endpoints import ENDPOINTS, build_ao
 from funddm.eid.parsers import nav_rows_to_db, parse_nav_page
+
+EMPTY_PAGE_RETRIES = 2   # 空页重试: 重建窗口/瞬时形状下页空但 total 未变, 限速重试后仍空才止损
+RETRY_SLEEP_S = 3.0      # 重试间隔秒(限流节奏内)
 
 log = logging.getLogger("funddm.nav_snapshot")
 
@@ -65,6 +69,7 @@ class NavSnapshotCollector(PagedCollector):
     # 净值端点列序: 4×fund1 + valuationDate。缺 mDataProp 时服务端把 iDisplayLength
     # 钳制回 ~20 行/页(2026-12-17 实证: 带 mDataProp + length=300 → 300 行/页)。
     MDATA_PROPS = ["fund1", "fund1", "fund1", "fund1", "valuationDate"]
+    last_total = 0           # 源端声明的当日总行数(对账锚, fetch_page 每次刷新)
 
     def fetch_page(self, cursor: dict | None):
         start = (cursor or {}).get("start", 0)
@@ -79,12 +84,43 @@ class NavSnapshotCollector(PagedCollector):
         self._last_params = params  # 契约: 供基类登记 PARAM_JSON/PARAM_SHA256
         payload = self.client.get_json(url, params)
         total, rows = parse_nav_page(payload)
-        # 空页止损: rows 为空时不得再以原 start 造游标(200+空页+total 未变是
+        self.last_total = total
+        # 空页限速重试: total 未覆盖完但页空 — 重建窗口/瞬时形状(2026-12-22 实证
+        # 12-21 白天爬取中途页空早停, 只拿 47%)。重试 2 次仍空才止损。
+        retries = 0
+        while not rows and start < total and retries < EMPTY_PAGE_RETRIES:
+            retries += 1
+            time.sleep(RETRY_SLEEP_S)
+            log.warning("empty page at start=%s (total=%s) — retry %d/%d",
+                        start, total, retries, EMPTY_PAGE_RETRIES)
+            payload = self.client.get_json(url, params)
+            total, rows = parse_nav_page(payload)
+            self.last_total = total
+        # 止损: rows 为空时不得再以原 start 造游标(200+空页+total 未变是
         # 服务端常见异常形状, 旧逻辑 start+0<total → 同游标死循环)
         nxt = {"start": start + len(rows)} if rows and start + len(rows) < total else None
         if not rows and start < total:
-            log.warning("empty page at start=%s but total=%s — stopping batch early", start, total)
+            log.warning("empty page at start=%s but total=%s after %d retries — "
+                        "stopping batch early (residual covered by reconcile pass)",
+                        start, total, EMPTY_PAGE_RETRIES)
         return payload, nxt
+
+    def run_reconciled(self, max_passes: int = 3) -> dict:
+        """run() + 对账重扫: 抓取行数 < 源 total 98% 时整遍重扫(最多 max_passes 遍)。
+
+        ODKU 幂等——重扫只补缺不重复; 每遍内空页仍走 fetch_page 限速重试。
+        重建窗口早停/瞬时空页造成的缺口由此收敛——确保源端有啥就能拿回啥。"""
+        stats = self.run()
+        for attempt in range(2, max_passes + 1):
+            total = getattr(self, "last_total", 0) or 0
+            rows = stats.get("rows", 0) or 0
+            if not total or rows >= total * 0.98:
+                break
+            log.warning("reconcile pass %d: rows=%d < total=%d — re-crawling",
+                        attempt, rows, total)
+            stats = self.run()
+        stats["source_total"] = getattr(self, "last_total", 0)
+        return stats
 
     def handle_page(self, payload: dict, page_meta: dict):
         total, rows = parse_nav_page(payload)
