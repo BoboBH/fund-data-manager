@@ -159,3 +159,43 @@ def test_split_same_uk_odku_overwrites(tmp_path):
         r = c.execute(sa.text("SELECT SPLIT_RATIO FROM em_fund_split "
                               "WHERE FUND_CODE='ZZ0001'")).scalar()
     assert float(r) == 2.5
+
+
+def test_split_backfill_all_no_year(tmp_path, monkeypatch):
+    """全量回补(无 year 过滤): 源端完整视图单遍爬取, SOURCE_YEAR 从拆分日推导。
+    2026-12-22 对账实证: 按年爬取的 year 过滤与拆分日不完全对齐(缺 96 行
+    分级基金折算/分拆), 无 year 视图为权威完整集。"""
+    engine = get_engine()
+    _clean(engine)
+    p1 = {"iTotalDisplayRecords": 3, "aaData": [
+        _row("ZZ0001", "哨兵基金A", "2020-01-02", "份额分拆", 2.0),
+        _row("ZZ0002", "哨兵基金B", "2021-03-05", "份额折算", "暂未披露", "5")]}
+    p2 = {"iTotalDisplayRecords": 3, "aaData": [
+        _row("ZZ0003", "哨兵基金C", "2019-07-07", "份额分拆", 3.0)]}
+    # pageinfo: 2 页 × 100 行/页; 无 year 参数
+    def _bodyb(rows, page):
+        return ('var pageinfo = [2, 100, ' + str(page) + ']; '
+                'var jjcf_data=' + json.dumps(rows, ensure_ascii=False) + ';').encode("utf-8")
+
+    bodies = [_bodyb(p1["aaData"], 1), _bodyb(p2["aaData"], 2)]
+
+    class FakeAllClient:
+        def __init__(self, bodies):
+            self.bodies = bodies
+            self.calls = []
+
+        def get(self, path, params=None):
+            self.calls.append(dict(params))
+            page = int(params["page"])
+            return EmFetchResult(self.bodies[page - 1], 200, "text/javascript", BASE + path)
+
+    fc = FakeAllClient(bodies)
+    from funddm.em.split import em_split_backfill_all
+    stats = em_split_backfill_all(engine, fc, RawStore(str(tmp_path)), S)
+    assert stats["status"] == "DONE", stats
+    assert stats["rows"] == 3 and stats["requests"] == 2
+    assert fc.calls[0]["year"] == "" and fc.calls[1]["page"] == "2"
+    with engine.connect() as c:
+        rows = c.execute(sa.text("SELECT FUND_CODE, SOURCE_YEAR FROM em_fund_split "
+                                 "WHERE FUND_CODE LIKE 'ZZ%' ORDER BY FUND_CODE")).all()
+    assert [(r[0], r[1]) for r in rows] == [("ZZ0001", 2020), ("ZZ0002", 2021), ("ZZ0003", 2019)]

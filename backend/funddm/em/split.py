@@ -141,3 +141,59 @@ def em_split_backfill(engine, client, store, settings, years: list[int]) -> dict
     """CLI 薄封装: 指定年份全量回补(无水位线翻到页尾)。"""
     return EmSplitPipeline(engine, client, store, settings).run(
         list(years), lookback_days=0)
+
+
+def em_split_backfill_all(engine, client, store, settings) -> dict:
+    """全量回补(权威模式): 无 year 过滤, 源端完整视图单遍爬取(2026-12-22 对账
+    实证: 按年爬取的 year 过滤与拆分日不完全对齐, 缺 96 行分级基金折算/分拆;
+    无 year 视图 43 页 4234 唯一键为准)。SOURCE_YEAR 从拆分日年份推导留痕。
+    空页止损(页序尾空即收); ODKU 幂等, 与按年回补/每日增量互不覆盖(UK 相同)。"""
+    stats = {"requests": 0, "rows": 0, "pages_failed": [], "status": "DONE",
+             "error": None}
+    batch_id = None
+    try:
+        if is_backed_off(engine, DOMAIN, SPLIT_PATH):
+            log.warning("eastmoney split endpoint in backoff window, skip")
+            stats["status"] = "SKIPPED_BACKOFF"
+            return stats
+        with engine.begin() as conn:
+            batch = get_or_create_batch(conn, BATCH_DOMAIN, {"mode": "all"})
+            batch_id = batch["BATCH_ID"]
+        page, total_pages = 1, None
+        while total_pages is None or page <= total_pages:
+            params = build_split_params(page)  # year='' → 完整视图
+            res = client.get(SPLIT_PATH, params)
+            r = parse_split_body(res.content)
+            total_pages = r["total_pages"]
+            rows = [map_split_row(row, None) for row in r["rows"]]
+            for m in rows:
+                if m.get("SPLIT_DATE"):
+                    m["SOURCE_YEAR"] = m["SPLIT_DATE"].year
+            with engine.begin() as conn:
+                register_page(conn, store, batch_id, DOMAIN, SPLIT_PATH, params,
+                              res, data_date=None,
+                              relkey=f"split/all/p{page:03d}.txt")
+                insert_rows(conn, t_em_fund_split, rows, SPLIT_UPDATES)
+                update_batch_cursor(conn, batch_id, {"page": page},
+                                    stats["rows"] + len(rows), stats["requests"] + 1)
+            stats["rows"] += len(rows)
+            stats["requests"] += 1
+            log.info("split all page %d/%d rows=%d", page, total_pages, len(rows))
+            if not rows:
+                log.warning("split all page %d empty — stop (pageinfo likely overstates)", page)
+                break
+            page += 1
+    except Exception as e:  # noqa: BLE001
+        stats["status"] = "FAILED"
+        stats["error"] = str(e)[:1000]
+        log.exception("em split all failed")
+    if batch_id is not None:
+        if stats["pages_failed"]:
+            stats["status"] = "FAILED"
+            stats["error"] = stats["error"] or f"pages failed: {stats['pages_failed']}"
+        try:
+            with engine.begin() as conn:
+                finish_batch(conn, batch_id, stats["status"], stats["error"])
+        except Exception:  # noqa: BLE001
+            log.exception("finish failed for batch %s", batch_id)
+    return stats

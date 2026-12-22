@@ -157,6 +157,10 @@ def main():
                           help="天天基金网拆分/份额折算增量(dt=9, 限流): 当年拆分日降序"
                                "翻页至回看水位线; 行ODKU幂等(UK 基金+拆分日+类型)")
     p21b.add_argument("--lookback", type=int, default=10, help="回看天数(缺省10)")
+    p21c = sub.add_parser("em-split-backfill-all",
+                          help="天天基金网拆分/折算全量回补(权威模式): 无 year 过滤完整视图"
+                               "单遍爬取(按年过滤与拆分日不对齐会漏, 2026-12-22 对账实证)")
+    p21c.add_argument("--max-pages", type=int, default=None, help="页数上限(调试用)")
     p22 = sub.add_parser("em-nav-history",
                          help="天天基金网按基金历史净值(真站, 限流): f10/lsjz 逐基金翻页(20行/页"
                               "服务端钳), 窗口 [--start,--end]; 逐行真实日期+当日申赎状态, 可升级"
@@ -287,7 +291,8 @@ def main():
         from funddm.pipelines.subs import subs_pipeline
         stats = subs_pipeline(engine, client, store, s, days=args.days,
                               start_date=args.start, end_date=args.end, limit=args.limit)
-    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-split-daily", "em-div-backfill",
+    elif args.cmd in ("em-nav-daily", "em-div-daily", "em-split-daily",
+                      "em-split-backfill-all", "em-div-backfill",
                       "em-nav-history", "em-div-history"):
         from funddm.coord.ratelimit import LocalRateLimiter
         from funddm.em.client import EmClient
@@ -302,6 +307,9 @@ def main():
         elif args.cmd == "em-split-daily":
             from funddm.em.split import em_split_daily
             stats = em_split_daily(engine, em, store, s, lookback_days=args.lookback)
+        elif args.cmd == "em-split-backfill-all":
+            from funddm.em.split import em_split_backfill_all
+            stats = em_split_backfill_all(engine, em, store, s, max_pages=args.max_pages)
         elif args.cmd == "em-div-backfill":
             from funddm.em.div import em_div_backfill
             stats = em_div_backfill(engine, em, store, s, years=args.year)
