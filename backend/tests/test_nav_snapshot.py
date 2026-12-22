@@ -280,3 +280,36 @@ def test_run_reconciled_short_total_redoes(tmp_path, monkeypatch):
     assert stats["source_total"] == 21
     assert stats["rows"] == 21
     assert fc.calls == 6
+
+
+# ---- EID 季报 XBRL 实例页解析(2026-12-22 真站样本冻结) ----
+
+def test_parse_instance_q3_sample(tmp_path):
+    import json
+    from decimal import Decimal
+    from funddm.eid.fund_rpt_xbrl import parse_instance
+    html = (pathlib.Path(__file__).parent / "fixtures" / "eid_fund_rpt_q3_sample.html").read_text(encoding="utf-8", errors="replace")
+    r = parse_instance(html)
+    assert r, "实例页应可解析"
+    st = r["statement"]
+    assert st["rpt_type"] == "Q3" and st["period_end"] == "2026-09-30"
+    assert "2026年第3季度报告" in st["title"]
+    # metric: A/C 两类别 × 五项财务指标
+    assert len(r["metric"]) == 2
+    a = next(m for m in r["metric"] if m["class_code"].endswith("A"))
+    assert a["profit_realized"] == Decimal("14953.18")
+    assert a["profit_period"] == Decimal("14615.87")
+    assert a["avg_profit_per_share"] == Decimal("0.0045")
+    assert a["tna_class"] == Decimal("3700562.34")
+    assert a["nav_end"] == Decimal("1.0769")
+    # perf: A/C × 阶段(含 INCE)
+    stages = {(p["class_code"], p["stage"]) for p in r["perf"]}
+    assert ("国新国证鑫颐中短债A", "INCE") in stages
+    assert any(p["stage"] == "3M" and p["nav_ret"] for p in r["perf"])
+    # alloc: 大类资产/行业/债券品种 三维度齐备
+    dims = {a["asset_class"] for a in r["alloc"]}
+    assert dims == {"1", "2", "4"}
+    # holding: 债券前五(该债基无股票持仓 → 股票 0 行是正确结果)
+    bonds = [h for h in r["holding"] if h["asset_type"] == "债券"]
+    assert len(bonds) == 5 and bonds[0]["rank"] == 1
+    assert json.dumps(r["alloc"][:1], default=str)
