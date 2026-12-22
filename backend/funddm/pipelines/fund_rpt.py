@@ -16,8 +16,10 @@ import logging
 
 import sqlalchemy as sa
 
-from funddm.collectors.xbrl_ids import fetch_xbrl_rows
-from funddm.eid.endpoints import ENDPOINTS
+import json
+
+from funddm.collectors.xbrl_ids import _COLS, _XBRL_SEARCH
+from funddm.eid.endpoints import ENDPOINTS, build_ao
 from funddm.eid.fund_rpt_xbrl import parse_instance
 from funddm.pipelines.document_base import DocumentPipeline
 
@@ -56,9 +58,9 @@ INS_PERF = sa.text(
     "NAV_STD, BENCH_RET, BENCH_STD) VALUES (:STATEMENT_ID, :CLASS_CODE, "
     ":STAGE, :NAV_RET, :NAV_STD, :BENCH_RET, :BENCH_STD)")
 
-DEL_CHILDREN = sa.text(
-    "DELETE FROM {tbl} WHERE STATEMENT_ID IN "
-    "(SELECT ID FROM eid_fund_rpt_statement WHERE BULLETIN_ID=:b)")
+# 先删后插的子表白名单(f-string 拼接, 无外部输入)
+_RPT_TABLES = ("eid_fund_rpt_holding", "eid_fund_rpt_alloc",
+               "eid_fund_rpt_perf", "eid_fund_rpt_metric")
 
 
 def _period_start(period_end: str, rpt_type: str) -> str | None:
@@ -121,32 +123,62 @@ class EidFundRptPipeline(DocumentPipeline):
         return self._fid_cache[fund_code]
 
     def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
-        """扫描源 = advanced_search_xbrl.do(XBRL 搜索)——不依赖公告索引
-        (eid_bulletin 对 2026 季报存在覆盖缝隙, 2026-12-22 对账实证);
-        逐码逐窗口取实例行 → 定向基金过滤 → 基类行契约(dict)。"""
+        """扫描源 = advanced_search_xbrl.do 按【基金×公告码】定向搜索——
+        全局搜索分页有深度上限(9 基金 2026 季报不在可达范围, 2026-12-22 实证),
+        fundCode 定向过滤精准返回每只基金的实例(110022 四季各 1 份实证);
+        ODKU/seen 去重, fund_codes 定向, limit 截断。"""
         out: list[dict] = []
         seen: set[int] = set()
-        for code in self.codes:
-            for r in fetch_xbrl_rows(self.client, code, start_date, end_date):
-                uid = r.get("uploadInfoId")
-                fcode = r.get("fundCode")
-                if not uid or (self.fund_codes and fcode not in self.fund_codes) \
-                        or uid in seen:
-                    continue
-                seen.add(uid)
-                out.append({
-                    "ANNOUNCE_DETAIL_ID": uid,       # 源锚=XBRL uploadInfoId
-                    "UPLOAD_INFO_ID": uid,
-                    "FUND_ID": self._fid(fcode),
-                    "FUND_CODE": fcode,
-                    "REPORT_CODE": code,
-                    "REPORT_NAME": r.get("reportDesp"),
-                    "UPLOAD_DATE": r.get("uploadDate"),
-                    "XBRL_INSTANCE_ID": uid,          # XBRL 优先标记
-                    "XBRL_PATH": None, "PDF_PATH": None, "DONE_SEEN": False,
-                })
-                if limit is not None and len(out) >= limit:
-                    return out
+
+        def _search(fcode: str, code: str) -> list[dict]:
+            extra = {'fundType': '', 'reportTypeCode': code, 'reportYear': '',
+                     'fundCompanyShortName': '', 'fundCode': fcode,
+                     'fundShortName': '', 'startUploadDate': start_date,
+                     'endUploadDate': end_date}
+            start, rows = 0, []
+            while True:
+                params = build_ao(extra, start=start, length=100,
+                                  icolumns=len(_COLS), mdata_props=_COLS)
+                res = self.client.get(_XBRL_SEARCH, params)
+                data = json.loads(res.content.decode("utf-8", errors="replace"))
+                batch = data.get("aaData") or []
+                rows.extend(batch)
+                start += len(batch)
+                if not batch or start >= int(data.get("iTotalDisplayRecords") or 0):
+                    break
+            return rows
+
+        for fcode in (self.fund_codes or []):
+            fid = self._fid(fcode)
+            for code in self.codes:
+                for r in _search(fcode, code):
+                    uid = int(r.get("uploadInfoId") or 0)
+                    if not uid or uid in seen:
+                        continue
+                    seen.add(uid)
+                    # 已入档公告回查真实明细 id(仅 instanceid 即可取实例页);
+                    # 未入档(索引覆盖缝隙)→ 源锚用 XBRL uploadInfoId 本身
+                    with self.engine.begin() as c:
+                        bid = c.execute(sa.text(
+                            "SELECT UPLOAD_INFO_DETAIL_ID FROM eid_bulletin "
+                            "WHERE REPORT_CODE=:rc AND FUND_CODE=:fc "
+                            "AND UPLOAD_DATE=:ud LIMIT 1"),
+                            {"rc": code, "fc": fcode,
+                             "ud": r.get("uploadDate") or r.get("reportSendDate")}).scalar()
+                    anchor = bid or uid
+                    out.append({
+                        "ANNOUNCE_DETAIL_ID": anchor,    # 源锚(索引id或XBRL id)
+                        "UPLOAD_INFO_ID": uid,
+                        "FUND_ID": r.get("fundId") or fid,
+                        "FUND_CODE": r.get("fundCode") or fcode,
+                        "REPORT_CODE": code,
+                        "REPORT_NAME": r.get("reportDesp"),
+                        "UPLOAD_DATE": r.get("uploadDate") or r.get("reportSendDate"),
+                        "XBRL_INSTANCE_ID": uid,          # XBRL 优先标记
+                        "XBRL_PATH": None, "PDF_PATH": None, "DONE_SEEN": False,
+                    })
+                    if limit is not None and len(out) >= limit:
+                        return out
         return out
 
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
@@ -165,22 +197,24 @@ class EidFundRptPipeline(DocumentPipeline):
         """确保单份公告的 XBRL 实例视图 HTML 可得, 返回 (html, 审计 URL)。
         在盘复用 → 下载(instance_html_view, 校验失败重下 1 次)→ 归档登记+
         回填 eid_bulletin.XBRL_PATH; 无 id/失败 → (None, None)。异常不外抛。"""
-        iid, udid = row.get("XBRL_INSTANCE_ID"), row["ANNOUNCE_DETAIL_ID"]
+        iid = row.get("XBRL_INSTANCE_ID")
+        udid = row["ANNOUNCE_DETAIL_ID"]  # 源锚(索引明细id或XBRL uploadInfoId)
         url = (f"{self.settings.base_url}{ENDPOINTS['xbrl_view']}"
-               f"?instanceid={iid}&uploadInfoDetailId={udid}") if iid else None
+               f"?instanceid={iid}") if iid else None
         xp = row.get("XBRL_PATH")
         if xp and (self.store.root / xp).is_file():
             return (self.store.root / xp).read_text(encoding="utf-8",
                                                     errors="replace"), url
         if not iid:
             return None, None
-        params = {"instanceid": iid, "uploadInfoDetailId": udid}
+        params = {"instanceid": iid}  # 实证仅 instanceid 即返回完整实例页
         try:
             res = self.client.get(ENDPOINTS["xbrl_view"], params)
             if not self._valid_xbrl(res.content):
                 res = self.client.get(ENDPOINTS["xbrl_view"], params)
             if not self._valid_xbrl(res.content):
                 return None, None
+            import hashlib
             stored = self.store.save(DOMAIN, f"{iid}.html", res.content, meta={
                 "url": self.settings.base_url + ENDPOINTS["xbrl_view"],
                 "params": params, "http_status": res.status_code,
@@ -188,13 +222,15 @@ class EidFundRptPipeline(DocumentPipeline):
             with self.engine.begin() as c:
                 c.execute(sa.text(
                     "INSERT INTO eid_raw_fetch_catalog (BATCH_ID, DOMAIN, ENDPOINT, "
-                    "PARAM_JSON, URL, HTTP_STATUS, CONTENT_TYPE, CONTENT_BYTES, "
-                    "RAW_PATH, FETCHED_AT) SELECT :b, 'xbrl_instance', :ep, :pj, "
-                    ":u, :st, :ct, :cb, :rp, NOW() WHERE NOT EXISTS (SELECT 1 FROM "
-                    "eid_raw_fetch_catalog WHERE DOMAIN='xbrl_instance' AND "
-                    "RAW_PATH=:rp)"),
+                    "PARAM_JSON, PARAM_SHA256, URL, HTTP_STATUS, CONTENT_TYPE, "
+                    "CONTENT_BYTES, RAW_PATH, FETCHED_AT) SELECT :b, 'xbrl_instance', "
+                    ":ep, :pj, :psh, :u, :st, :ct, :cb, :rp, NOW() WHERE NOT EXISTS "
+                    "(SELECT 1 FROM eid_raw_fetch_catalog WHERE DOMAIN='xbrl_instance' "
+                    "AND RAW_PATH=:rp)"),
                     {"b": getattr(self, "_batch_id", None) or "manual", "ep":
                      ENDPOINTS["xbrl_view"], "pj": '{"instanceid": %d}' % iid,
+                     "psh": __import__("hashlib").sha256(
+                         ("{\"instanceid\": %d}" % iid).encode()).hexdigest(),
                      "u": url, "st": res.status_code, "ct": res.content_type,
                      "cb": len(res.content), "rp": stored.rel_path})
                 c.execute(sa.text("UPDATE eid_bulletin SET XBRL_PATH=:p "
@@ -218,9 +254,10 @@ class EidFundRptPipeline(DocumentPipeline):
 
         st_row = _mk_statement(row, parsed)
         with self.engine.begin() as c:
-            for tbl in ("eid_fund_rpt_holding", "eid_fund_rpt_alloc",
-                        "eid_fund_rpt_perf", "eid_fund_rpt_metric"):
-                c.execute(DEL_CHILDREN.format(tbl=tbl), {"b": bid})
+            for tbl in _RPT_TABLES:
+                c.execute(sa.text(f"DELETE FROM {tbl} WHERE STATEMENT_ID IN "
+                                  "(SELECT ID FROM eid_fund_rpt_statement "
+                                  "WHERE BULLETIN_ID=:b)"), {"b": bid})
             c.execute(sa.text("DELETE FROM eid_fund_rpt_statement WHERE BULLETIN_ID=:b"),
                       {"b": bid})
             c.execute(INS_STATEMENT, st_row)
@@ -228,8 +265,12 @@ class EidFundRptPipeline(DocumentPipeline):
                                     "WHERE BULLETIN_ID=:b"), {"b": bid}).scalar()
 
             def _bind(m: dict) -> dict:
-                # 参数归一: 解析器 dict 缺键 → None(INSERT 全列命名参数)
-                return {"STATEMENT_ID": sid, "CLASS_CODE": m.get("CLASS_CODE", ""),
+                # 参数归一: 解析器 dict 缺键 → None(INSERT 全列命名参数);
+                # 类别标签为期间占位("报告期(...)"等, 单类别基金表头) → 主基金级('')
+                cc = m.get("CLASS_CODE", "")
+                if "报告期" in cc:
+                    cc = ""
+                return {"STATEMENT_ID": sid, "CLASS_CODE": cc,
                         "PROFIT_REALIZED": m.get("PROFIT_REALIZED"),
                         "PROFIT_PERIOD": m.get("PROFIT_PERIOD"),
                         "AVG_PROFIT_PER_SHARE": m.get("AVG_PROFIT_PER_SHARE"),
