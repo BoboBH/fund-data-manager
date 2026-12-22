@@ -143,7 +143,8 @@ def em_split_backfill(engine, client, store, settings, years: list[int]) -> dict
         list(years), lookback_days=0)
 
 
-def em_split_backfill_all(engine, client, store, settings) -> dict:
+def em_split_backfill_all(engine, client, store, settings,
+                          max_pages: int | None = None) -> dict:
     """全量回补(权威模式): 无 year 过滤, 源端完整视图单遍爬取(2026-12-22 对账
     实证: 按年爬取的 year 过滤与拆分日不完全对齐, 缺 96 行分级基金折算/分拆;
     无 year 视图 43 页 4234 唯一键为准)。SOURCE_YEAR 从拆分日年份推导留痕。
@@ -160,7 +161,8 @@ def em_split_backfill_all(engine, client, store, settings) -> dict:
             batch = get_or_create_batch(conn, BATCH_DOMAIN, {"mode": "all"})
             batch_id = batch["BATCH_ID"]
         page, total_pages = 1, None
-        while total_pages is None or page <= total_pages:
+        while (total_pages is None or page <= total_pages) and (
+                max_pages is None or page <= max_pages):
             params = build_split_params(page)  # year='' → 完整视图
             res = client.get(SPLIT_PATH, params)
             r = parse_split_body(res.content)
