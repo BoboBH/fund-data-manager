@@ -39,7 +39,11 @@ TASK_REGISTRY: dict[str, dict] = {
     },
     "nav_daily": {
         "argv": ["{python}", "-m", "funddm.cli", "nav-daily", "--dates", "{dates}"],
-        "desc": "每日净值(快照端点单日循环; dates 如 2026-12-19,2026-12-18)",
+        "desc": "宇宙引导用净值(快照端点钳20行/页约4小时/日, 仅 bootstrap 场景; 日常净值用 nav_catchup)",
+    },
+    "nav_catchup": {
+        "argv": ["{python}", "-m", "funddm.cli", "nav-catchup", "--start", "{start}", "--end", "{end}"],
+        "desc": "每日净值主路径(nav_more 单日循环, 300行/页约14分钟/日; 传单日 start==end)",
     },
     "bulletin_daily": {
         "argv": ["{python}", "-m", "funddm.cli", "bulletin-daily",
