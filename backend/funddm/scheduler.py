@@ -5,7 +5,8 @@
 - 23:00 nav_eid_em:   nav_catchup(T-1..T, keep-going) → em_nav_daily(T) → em_nav_daily(T-1)
 - 05:00 nav_eid_em:   nav_catchup(T-2..T-1, keep-going) → em_nav_daily(T-1) → em_nav_daily(T-2)
   (EID 净值走 nav_more 单日循环 ~14分钟/日, 快照端点钳20行/页4小时/日已弃用于日常)
-- 07:00 bulletin:     bulletin_daily(T-2/T-1/T 三单日)  (公告索引全类型码, 一切事件流的根)
+- 07:00/19:00 bulletin: bulletin_daily(T-2/T-1/T 三单日)  (公告索引全类型码, 一切事件流的根;
+                      一天两次=当日公告当晚入库+07:00 轮异常页被 19:00 轮自动自愈)
 - 08:00 mgr_change:   manager_change_pipeline(days=10)  (经理变更公告 T-10 窗口)
 - 10:00 gaiyao:       gaiyao_pipeline(days=10)          (概要更新公告 T-10 窗口)
 - 12:00 subs:         subs_pipeline(days=10)            (申赎公告 FC190090/100/110 三类)
@@ -121,8 +122,8 @@ CHAINS: list[dict] = [
                                            "end": f"{nav_day_0500(today):%Y-%m-%d}"}},
               {"task": "em_nav_daily", "params_fn": _em_date_0500},
               {"task": "em_nav_daily", "params_fn": _em_date_0500_prev}]},
-    {"name": "bulletin_0700",
-     "cron": {"hour": 7, "minute": 0},
+    {"name": "bulletin_index",
+     "cron": {"hour": "7,19", "minute": 0},  # 一天两次: 当日公告当晚入库+异常页自愈
      "jobs": [{"task": "bulletin_daily", "params_fn": lambda today: _cd(latest_trading_day(today, strict_before=False) - dt.timedelta(days=2) if False else _day_offset(today, -2))},
               {"task": "bulletin_daily", "params_fn": lambda today: _cd(_day_offset(today, -1))},
               {"task": "bulletin_daily", "params_fn": lambda today: _cd(today)}]},
