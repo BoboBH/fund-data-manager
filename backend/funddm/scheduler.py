@@ -2,8 +2,8 @@
 
 链(全部 Asia/Shanghai, 串行——前一任务成功/失败退出后才 start 下一个):
 - 22:00 em_div_split: em_div_daily(10) → em_split_daily(10)   (T±7 分红拆分窗口)
-- 23:00 nav_eid_em:   nav_catchup(T) → nav_catchup(T-1) → em_nav_daily(T) → em_nav_daily(T-1)
-- 05:00 nav_eid_em:   nav_catchup(T-1) → nav_catchup(T-2) → em_nav_daily(T-1) → em_nav_daily(T-2)
+- 23:00 nav_eid_em:   nav_catchup(T-1..T, keep-going) → em_nav_daily(T) → em_nav_daily(T-1)
+- 05:00 nav_eid_em:   nav_catchup(T-2..T-1, keep-going) → em_nav_daily(T-1) → em_nav_daily(T-2)
   (EID 净值走 nav_more 单日循环 ~14分钟/日, 快照端点钳20行/页4小时/日已弃用于日常)
 - 08:00 mgr_change:   manager_change_pipeline(days=10)  (经理变更公告 T-10 窗口)
 - 10:00 gaiyao:       gaiyao_pipeline(days=10)          (概要更新公告 T-10 窗口)
@@ -103,14 +103,16 @@ CHAINS: list[dict] = [
               {"task": "em_split_daily", "params": {"lookback": 10}}]},
     {"name": "nav_eid_em_2300",
      "cron": {"hour": 23, "minute": 0},
-     "jobs": [{"task": "nav_catchup", "params_fn": lambda today: _cd(nav_day_2300(today))},
-              {"task": "nav_catchup", "params_fn": lambda today: _cd(_prev(nav_day_2300(today)))},
+     "jobs": [{"task": "nav_catchup", "keep_going": True,
+               "params_fn": lambda today: {"start": f"{_prev(nav_day_2300(today)):%Y-%m-%d}",
+                                           "end": f"{nav_day_2300(today):%Y-%m-%d}"}},
               {"task": "em_nav_daily", "params_fn": _em_date_2300},
               {"task": "em_nav_daily", "params_fn": _em_date_2300_prev}]},
     {"name": "nav_eid_em_0500",
      "cron": {"hour": 5, "minute": 0},
-     "jobs": [{"task": "nav_catchup", "params_fn": lambda today: _cd(nav_day_0500(today))},
-              {"task": "nav_catchup", "params_fn": lambda today: _cd(_prev(nav_day_0500(today)))},
+     "jobs": [{"task": "nav_catchup", "keep_going": True,
+               "params_fn": lambda today: {"start": f"{_prev(nav_day_0500(today)):%Y-%m-%d}",
+                                           "end": f"{nav_day_0500(today):%Y-%m-%d}"}},
               {"task": "em_nav_daily", "params_fn": _em_date_0500},
               {"task": "em_nav_daily", "params_fn": _em_date_0500_prev}]},
     {"name": "manager_change_0800",
@@ -181,6 +183,8 @@ def run_chain(engine, jobs: list[dict], now: dt.datetime | None = None, *,
     for job in jobs:
         params = (job["params_fn"](today) if "params_fn" in job
                   else dict(job.get("params", {})))
+        if job.get("keep_going"):
+            params["keep_going"] = True
         waited = 0
         handle = None
         while True:

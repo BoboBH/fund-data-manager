@@ -56,6 +56,8 @@ def main():
                         help="净值区间补漏(nav_more 端点)——内部按【单日】循环(端点多日窗口实证 total "
                              "缩水, 12-20)。每天 ~126 页全市场 ~3.7 万行, 约 14 分钟/日; 周末空日秒级跳过")
     p2.add_argument("--start", required=True); p2.add_argument("--end", required=True)
+    p2.add_argument("--keep-going", action="store_true",
+                    help="区间内某日失败记 FAILED 后继续拉次日(缺省失败即停, 防空烧限流请求)")
     p3 = sub.add_parser("bulletin-daily"); p3.add_argument("--start", required=True); p3.add_argument("--end", required=True)
     p3.add_argument("--fund-code", default=None,
                     help="定向单基金代码(按基金处理), 如 110022; 缺省不过滤(全量)")
@@ -219,7 +221,9 @@ def main():
             if r.get("status") != "DONE":
                 stats["status"] = "FAILED"
                 stats["error"] = f"{_ds}: {r.get('error')}"
-                break
+                if not getattr(args, "keep_going", False):
+                    break  # 缺省失败即停(后续页/日无增量价值, 防空烧限流请求)
+                log.warning("nav-catchup day %s failed, keep-going next day", _ds)
             log.info("nav-catchup day %s done: rows=%s", _ds, r.get("rows"))
             _d += _dt.timedelta(days=1)
     elif args.cmd == "bulletin-daily":

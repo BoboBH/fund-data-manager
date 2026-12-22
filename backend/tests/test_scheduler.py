@@ -46,8 +46,8 @@ def test_chains_spec():
         ("manager_change_0800", 8), ("gaiyao_1000", 10), ("subs_1200", 12)]
     by = {c["name"]: [j["task"] for j in c["jobs"]] for c in CHAINS}
     assert by["em_div_split_2200"] == ["em_div_daily", "em_split_daily"]
-    assert by["nav_eid_em_2300"] == ["nav_catchup", "nav_catchup", "em_nav_daily", "em_nav_daily"]
-    assert by["nav_eid_em_0500"] == ["nav_catchup", "nav_catchup", "em_nav_daily", "em_nav_daily"]
+    assert by["nav_eid_em_2300"] == ["nav_catchup", "em_nav_daily", "em_nav_daily"]
+    assert by["nav_eid_em_0500"] == ["nav_catchup", "em_nav_daily", "em_nav_daily"]
     assert by["manager_change_0800"] == ["manager_change_pipeline"]
     assert by["gaiyao_1000"] == ["gaiyao_pipeline"]
     assert by["subs_1200"] == ["subs_pipeline"]
@@ -78,13 +78,12 @@ def test_run_chain_serial_with_dates():
     jobs = CHAINS[1]["jobs"]
     results = run_chain(None, jobs, now=dt.datetime(2026, 12, 21, 23, 0),
                         runner=runner, poller=_ok_poller, sleep=lambda s: None)
-    assert [c[0] for c in calls_log] == ["nav_catchup", "nav_catchup",
-                                         "em_nav_daily", "em_nav_daily"]
-    # 单日 start==end(端点多日窗口实证缩水, 按单日传)
-    assert calls_log[0][1] == {"start": "2026-12-21", "end": "2026-12-21"}
-    assert calls_log[1][1] == {"start": "2026-12-18", "end": "2026-12-18"}
-    assert calls_log[2][1]["date"] == "2026-12-21"
-    assert calls_log[3][1]["date"] == "2026-12-18"
+    assert [c[0] for c in calls_log] == ["nav_catchup", "em_nav_daily", "em_nav_daily"]
+    # 区间 2 天(端点多日窗口实证缩水, CLI 内部按单日循环 + keep-going)
+    assert calls_log[0][1] == {"start": "2026-12-18", "end": "2026-12-21",
+                               "keep_going": True}
+    assert calls_log[1][1]["date"] == "2026-12-21"
+    assert calls_log[2][1]["date"] == "2026-12-18"
     assert all(r["status"] == "DONE" for r in results)
 
 
@@ -98,11 +97,10 @@ def test_run_chain_failed_job_continues():
         return {"status": "FAILED"} if handle["run_id"] == 1 else {"status": "DONE"}
     results = run_chain(None, CHAINS[1]["jobs"], now=dt.datetime(2026, 12, 21, 23, 0),
                         runner=runner, poller=poller, sleep=lambda s: None)
-    assert calls == ["nav_catchup", "nav_catchup", "em_nav_daily", "em_nav_daily"]  # 失败不中断链
+    assert calls == ["nav_catchup", "em_nav_daily", "em_nav_daily"]  # 失败不中断链
     assert results[0]["status"] == "FAILED"
     assert results[1]["status"] == "DONE"
     assert results[2]["status"] == "DONE"
-    assert results[3]["status"] == "DONE"
 
 
 def test_run_chain_busy_skips_job():
@@ -110,11 +108,10 @@ def test_run_chain_busy_skips_job():
     results = run_chain(None, CHAINS[1]["jobs"], now=dt.datetime(2026, 12, 21, 23, 0),
                         runner=runner, poller=_ok_poller,
                         sleep=lambda s: None, max_busy_s=0)
-    assert [c[0] for c in runner.calls] == ["nav_catchup", "nav_catchup"]  # 忙的 em 跳过, 链继续
+    assert [c[0] for c in runner.calls] == ["nav_catchup"]  # 忙的 em 跳过, 链继续
     assert results[0]["status"] == "DONE"
-    assert results[1]["status"] == "DONE"
+    assert results[1]["status"] == "SKIPPED_BUSY"
     assert results[2]["status"] == "SKIPPED_BUSY"
-    assert results[3]["status"] == "SKIPPED_BUSY"
 
 
 def test_parse_stats_from_log_tail():
