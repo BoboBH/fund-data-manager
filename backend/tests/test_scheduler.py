@@ -92,7 +92,7 @@ def test_run_chain_failed_job_continues():
     calls = []
     def runner(engine, task, params):
         calls.append(task)
-        return {"run_id": 1, "log": "x"}
+        return {"run_id": len(calls), "log": "x"}  # 自增 run_id, 供 poller 区分次序
     def poller(engine, task, handle):
         # 只让第一个任务 FAILED, 验证失败不中断链
         return {"status": "FAILED"} if handle["run_id"] == 1 else {"status": "DONE"}
