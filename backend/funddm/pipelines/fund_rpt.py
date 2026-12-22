@@ -26,7 +26,10 @@ log = logging.getLogger("funddm.pipelines.fund_rpt")
 PROCESS_TYPE = "fund_rpt_parse"
 DOMAIN = "xbrl_instance"                    # 与 manager/dividend XBRL 归档同域
 BATCH_DOMAIN = "fund_rpt_pipeline"
-REPORT_CODES = ("FB030020", "FB030030")     # 季报族; HY/FY 码待探明后扩充
+REPORT_CODES = ("FB030010", "FB030020", "FB030030", "FB030040")
+# 季报四码(XBRL 实证 2026-12-22): FB030010=Q1(1560)/FB030020=Q2(15054)/
+# FB030030=Q3(17801)/FB030040=Q4(2520), 报告类型由标题"第X季度"映射;
+# HY/FY(半年报/年报)不在 EID 公告索引与 XBRL 体系, 不在此列
 
 INS_STATEMENT = sa.text(
     "INSERT INTO eid_fund_rpt_statement "
