@@ -43,8 +43,10 @@ def test_nav_day_0500():
 def test_chains_spec():
     assert [(c["name"], c["cron"]["hour"]) for c in CHAINS] == [
         ("em_div_split_2200", 22), ("nav_eid_em_2300", 23), ("nav_eid_em_0500", 5),
-        ("manager_change_0800", 8), ("gaiyao_1000", 10), ("subs_1200", 12)]
+        ("bulletin_0700", 7), ("manager_change_0800", 8), ("gaiyao_1000", 10),
+        ("subs_1200", 12)]
     by = {c["name"]: [j["task"] for j in c["jobs"]] for c in CHAINS}
+    assert by["bulletin_0700"] == ["bulletin_daily", "bulletin_daily", "bulletin_daily"]
     assert by["em_div_split_2200"] == ["em_div_daily", "em_split_daily"]
     assert by["nav_eid_em_2300"] == ["nav_catchup", "em_nav_daily", "em_nav_daily"]
     assert by["nav_eid_em_0500"] == ["nav_catchup", "em_nav_daily", "em_nav_daily"]
