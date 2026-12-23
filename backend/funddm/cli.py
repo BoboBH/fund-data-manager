@@ -303,7 +303,7 @@ def main():
         codes = split_codes(args.fund_code) if args.fund_code else list(REPORT_CODES)
         pipe = EidFundRptPipeline(engine, client, store, s,
                                   codes=["FB030010", "FB030020", "FB030030",
-                                         "FB030040"],
+                                         "FB030040", "FB020010", "FB010010"],
                                   fund_codes=codes)
         stats = pipe.run(start_date=args.start, end_date=args.end,
                          limit=args.limit)
