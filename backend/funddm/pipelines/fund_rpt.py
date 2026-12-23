@@ -28,10 +28,12 @@ log = logging.getLogger("funddm.pipelines.fund_rpt")
 PROCESS_TYPE = "fund_rpt_parse"
 DOMAIN = "xbrl_instance"                    # 与 manager/dividend XBRL 归档同域
 BATCH_DOMAIN = "fund_rpt_pipeline"
-REPORT_CODES = ("FB030010", "FB030020", "FB030030", "FB030040")
+REPORT_CODES = ("FB030010", "FB030020", "FB030030", "FB030040",
+                "FB020010", "FB010010")
 # 季报四码(XBRL 实证 2026-12-22): FB030010=Q1(1560)/FB030020=Q2(15054)/
 # FB030030=Q3(17801)/FB030040=Q4(2520), 报告类型由标题"第X季度"映射;
-# HY/FY(半年报/年报)不在 EID 公告索引与 XBRL 体系, 不在此列
+# 中报/年报(XBRL 下拉实证): FB020010=中期报告(110022 实例 1 份实证)/
+# FB010010=年度报告(110022 探测 0, 年报 XBRL 报送滞后待观察)
 
 INS_STATEMENT = sa.text(
     "INSERT INTO eid_fund_rpt_statement "
@@ -44,19 +46,31 @@ INS_METRIC = sa.text(
     "PROFIT_PERIOD, AVG_PROFIT_PER_SHARE, TNA_CLASS, NAV_END, SHARES_BEGIN, "
     "SHARES_END, PURCH_SHARES, REDEM_SHARES) VALUES (:STATEMENT_ID, :CLASS_CODE, "
     ":PROFIT_REALIZED, :PROFIT_PERIOD, :AVG_PROFIT_PER_SHARE, :TNA_CLASS, "
-    ":NAV_END, :SHARES_BEGIN, :SHARES_END, :PURCH_SHARES, :REDEM_SHARES)")
+    ":NAV_END, :SHARES_BEGIN, :SHARES_END, :PURCH_SHARES, :REDEM_SHARES) "
+    "ON DUPLICATE KEY UPDATE PROFIT_REALIZED=VALUES(PROFIT_REALIZED), "
+    "PROFIT_PERIOD=VALUES(PROFIT_PERIOD), "
+    "AVG_PROFIT_PER_SHARE=VALUES(AVG_PROFIT_PER_SHARE), TNA_CLASS=VALUES(TNA_CLASS), "
+    "NAV_END=VALUES(NAV_END), SHARES_BEGIN=VALUES(SHARES_BEGIN), "
+    "SHARES_END=VALUES(SHARES_END), PURCH_SHARES=VALUES(PURCH_SHARES), "
+    "REDEM_SHARES=VALUES(REDEM_SHARES)")
 INS_HOLDING = sa.text(
     "INSERT INTO eid_fund_rpt_holding (STATEMENT_ID, ASSET_TYPE, SYMBOL, NAME, "
-    "RANK, QUANTITY, MKT_VALUE, PCT_TNA) VALUES (:STATEMENT_ID, :ASSET_TYPE, "
-    ":SYMBOL, :NAME, :RANK, :QUANTITY, :MKT_VALUE, :PCT_TNA)")
+    "`RANK`, QUANTITY, MKT_VALUE, PCT_TNA) VALUES (:STATEMENT_ID, :ASSET_TYPE, "
+    ":SYMBOL, :NAME, :RANK, :QUANTITY, :MKT_VALUE, :PCT_TNA) "
+    "ON DUPLICATE KEY UPDATE ASSET_TYPE=VALUES(ASSET_TYPE), NAME=VALUES(NAME), "
+    "QUANTITY=VALUES(QUANTITY), MKT_VALUE=VALUES(MKT_VALUE), PCT_TNA=VALUES(PCT_TNA)")
 INS_ALLOC = sa.text(
     "INSERT INTO eid_fund_rpt_alloc (STATEMENT_ID, ASSET_CLASS, ITEM_NAME, "
     "AMOUNT, PCT_ASSET, PCT_TNA) VALUES (:STATEMENT_ID, :ASSET_CLASS, "
-    ":ITEM_NAME, :AMOUNT, :PCT_ASSET, :PCT_TNA)")
+    ":ITEM_NAME, :AMOUNT, :PCT_ASSET, :PCT_TNA) "
+    "ON DUPLICATE KEY UPDATE AMOUNT=VALUES(AMOUNT), PCT_ASSET=VALUES(PCT_ASSET), "
+    "PCT_TNA=VALUES(PCT_TNA)")
 INS_PERF = sa.text(
     "INSERT INTO eid_fund_rpt_perf (STATEMENT_ID, CLASS_CODE, STAGE, NAV_RET, "
     "NAV_STD, BENCH_RET, BENCH_STD) VALUES (:STATEMENT_ID, :CLASS_CODE, "
-    ":STAGE, :NAV_RET, :NAV_STD, :BENCH_RET, :BENCH_STD)")
+    ":STAGE, :NAV_RET, :NAV_STD, :BENCH_RET, :BENCH_STD) "
+    "ON DUPLICATE KEY UPDATE NAV_RET=VALUES(NAV_RET), NAV_STD=VALUES(NAV_STD), "
+    "BENCH_RET=VALUES(BENCH_RET), BENCH_STD=VALUES(BENCH_STD)")
 
 # 先删后插的子表白名单(f-string 拼接, 无外部输入)
 _RPT_TABLES = ("eid_fund_rpt_holding", "eid_fund_rpt_alloc",
@@ -271,14 +285,23 @@ class EidFundRptPipeline(DocumentPipeline):
                 if "报告期" in cc:
                     cc = ""
                 return {"STATEMENT_ID": sid, "CLASS_CODE": cc,
-                        "PROFIT_REALIZED": m.get("PROFIT_REALIZED"),
-                        "PROFIT_PERIOD": m.get("PROFIT_PERIOD"),
-                        "AVG_PROFIT_PER_SHARE": m.get("AVG_PROFIT_PER_SHARE"),
-                        "TNA_CLASS": m.get("TNA_CLASS"), "NAV_END": m.get("NAV_END"),
-                        "SHARES_BEGIN": m.get("SHARES_BEGIN"),
-                        "SHARES_END": m.get("SHARES_END"),
-                        "PURCH_SHARES": m.get("PURCH_SHARES"),
-                        "REDEM_SHARES": m.get("REDEM_SHARES")}
+                        "PROFIT_REALIZED": m.get("profit_realized"),
+                        "PROFIT_PERIOD": m.get("profit_period"),
+                        "AVG_PROFIT_PER_SHARE": m.get("avg_profit_per_share"),
+                        "TNA_CLASS": m.get("tna_class"), "NAV_END": m.get("nav_end"),
+                        "SHARES_BEGIN": m.get("shares_begin"),
+                        "SHARES_END": m.get("shares_end"),
+                        "PURCH_SHARES": m.get("shares_purch"),
+                        "REDEM_SHARES": m.get("shares_redem"),
+                        "ASSET_TYPE": m.get("asset_type"), "SYMBOL": m.get("symbol"),
+                        "NAME": m.get("name"), "RANK": m.get("rank"),
+                        "QUANTITY": m.get("quantity"), "MKT_VALUE": m.get("mkt_value"),
+                        "PCT_TNA": m.get("pct_tna"),
+                        "ASSET_CLASS": m.get("asset_class"), "ITEM_NAME": m.get("item_name"),
+                        "AMOUNT": m.get("amount"), "PCT_ASSET": m.get("pct_asset"),
+                        "STAGE": m.get("stage"), "NAV_RET": m.get("nav_ret"),
+                        "NAV_STD": m.get("nav_std"), "BENCH_RET": m.get("bench_ret"),
+                        "BENCH_STD": m.get("bench_std")}
 
             c.execute(INS_METRIC, [_bind(m) for m in parsed["metric"]])
             if parsed.get("holding"):
