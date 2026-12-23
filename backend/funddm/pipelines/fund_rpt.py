@@ -294,8 +294,8 @@ class EidFundRptPipeline(DocumentPipeline):
 
             def _bind(m: dict) -> dict:
                 # 参数归一: 解析器 dict 缺键 → None(INSERT 全列命名参数);
-                # 类别标签为期间占位("报告期(...)"等, 单类别基金表头) → 主基金级('')
-                cc = m.get("CLASS_CODE", "")
+                # 类别键为小写 class_code(解析器产出), 期间占位 → 基金级('')
+                cc = (m.get("class_code") or "")
                 if "报告期" in cc:
                     cc = ""
                 return {"STATEMENT_ID": sid, "CLASS_CODE": cc,
@@ -317,7 +317,8 @@ class EidFundRptPipeline(DocumentPipeline):
                         "NAV_STD": m.get("nav_std"), "BENCH_RET": m.get("bench_ret"),
                         "BENCH_STD": m.get("bench_std")}
 
-            c.execute(INS_METRIC, [_bind(m) for m in parsed["metric"]])
+            if parsed.get("metric"):
+                c.execute(INS_METRIC, [_bind(m) for m in parsed["metric"]])
             if parsed.get("holding"):
                 c.execute(INS_HOLDING, [_bind(m) for m in parsed["holding"]])
             if parsed.get("alloc"):

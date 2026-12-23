@@ -32,6 +32,81 @@ STAGE_MAP = [
 _DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
 
+def _fin_label(h: str) -> str | None:
+    """fin 表头单元格 → 类别标签; None=标题性单元格(跳过); ''=主基金/期间占位。"""
+    label = re.sub(r"\d{4}-\d{2}-\d{2}\s*(?:-|至|~)\s*\d{4}-\d{2}-\d{2}", "", h)
+    label = re.sub(r"\d{4}-\d{2}-\d{2}", "", label)
+    label = re.sub(r"\d{4}年\d{1,2}月\d{1,2}日", "", label)
+    label = label.replace("(元)", "").replace("（元）", "")
+    label = re.sub(r"\s+", " ", label).strip(" -　（）()")
+    if not label or any(t in label for t in
+                        ("主要财务指标", "数据和指标", "净值表现", "单位")):
+        return None
+    label = label.replace("报告期", "").strip(" -　（）()至末")
+    if not label or label == "主基金":
+        return ""
+    return label[:20]
+
+
+def _fin_header(row: list[str]) -> list[tuple[int, str]]:
+    """fin 表头候选行 → [(列序, 类别)]。四版式归一:
+    季报多类 ['主要财务指标','主基金(元)','..A(元) 期间..'] (项目列, 列序=格序);
+    季报单类 ['主要财务指标','报告期(..)'] (值列=1 → 基金级'');
+    中/年报类别标题 ['基金名','基金名A','基金名C'] (无项目列, 列序=格序+1;
+    年报多年份组只留首组 = period_end 年, 组序即最近年在前, 2026-12-23 实证)。"""
+    if len(row) < 2 or not row[0]:
+        return []
+    off = 1 if (row[1].startswith(row[0]) and row[1] != row[0]) else 0
+    out: list[tuple[int, str]] = []
+    for j, h in enumerate(row):
+        if off == 0:
+            if j == 0:
+                continue                      # 项目表头格
+            lab = _fin_label(h)
+            if lab is None:
+                continue
+            if re.fullmatch(r"\d{4}年", lab):
+                # 年报单类版式: 年份列即年份组 → 首列(最近年=period_end年)=基金级'',
+                # 其余年份列为往年组, 弃(列序与首组同构, 保留会串期)
+                if any(c == "" for _, c in out):
+                    continue
+                lab = ""
+        else:
+            if j == 0:
+                out.append((1, ""))           # 基金名格 = 主列('')
+                continue
+            if not h.startswith(row[0]) or h == row[0]:
+                break                         # 第二年份组基金名格 → 只留首组
+            lab = (h[len(row[0]):].replace("(元)", "")
+                   .replace("（元）", "").strip(" -　")) or ""
+        out.append((j + off, lab))
+    return out
+
+
+def _fin_key(name: str) -> str | None:
+    """fin 项目行首格 → metric 字段; 非项目行(注释/其他表) → None。"""
+    if len(name) > 16:
+        return None                           # 注释长行(数字列恰为真值, 必须排除)
+    if "已实现收益" in name:
+        return "profit_realized"
+    if "加权平均基金份额本期利润" in name:
+        return "avg_profit_per_share"
+    if "本期利润" in name:
+        return "profit_period"
+    if "期末基金资产净值" in name:
+        return "tna_class"
+    if "期末基金份额净值" in name:
+        return "nav_end"
+    return None
+
+
+def _pct(v):
+    """占比列护栏: 缺失/错位(>200% 即为金额串位) → None。"""
+    if v is None or abs(v) > 200:
+        return None
+    return v
+
+
 def _num(s: str | None):
     """'-151,599.70'/'0.0045'→Decimal; '--'/'-'/空→None。"""
     if not s:
@@ -107,6 +182,9 @@ def parse_instance(html: str) -> dict | None:
     }
 
     # ---- 顺序遍历行: 表头锚点切节, 数据行按节分发 ----
+    # 份额变动捕获仅限季报页: 中/年报份额表为逐类别分块+期间列版式, 列位不对齐,
+    # 按表头映射取值必错位(000032 HY A/C 值同串实证) → 宁缺毋错
+    is_quarter = str(statement["rpt_type"]).startswith("Q")
     metric: dict[str, dict] = {}
     perf: list[dict] = []
     alloc: list[dict] = []
@@ -137,8 +215,26 @@ def parse_instance(html: str) -> dict | None:
         head = row[0] if row else ""
 
         # ---- 表头/分节行(按优先级) ----
-        if "主要财务指标" in joined and "本期已实现收益" not in joined:
-            section, fin_cols = "fin", _mkcol(row)
+        # 财务报表附注大表(未分配利润/净资产变动表等)含"本期利润"等项目行,
+        # 若 fin 节未关会串值 → 强制关节
+        if section == "fin" and any(t in joined for t in
+                                    ("未分配利润", "净资产变动表", "实收基金")):
+            section = None
+        # 大类资产表后紧跟的独立表(债券回购融资情况等) 3 列行会踩 asset 分发的
+        # 占比列 → 显式关 asset 节(288101 FY/HY IndexError 实证)
+        if section == "asset" and "回购融资" in joined:
+            section = None
+        if any(t in joined for t in ("主要财务指标", "数据和指标")) \
+                and "本期已实现收益" not in joined:
+            section = "fin"
+            cols = _fin_header(row)
+            if cols:
+                fin_cols = cols
+            continue
+        if section == "fin" and len(row) >= 2 and row[0] and row[1] != row[0] \
+                and row[1].startswith(row[0]):
+            # 中/年报类别标题行(基金名/基金名A/基金名C) → 重设列映射
+            fin_cols = _fin_header(row)
             continue
         if "占基金总资产" in joined and "序号" in joined:
             section = "asset"
@@ -171,40 +267,38 @@ def parse_instance(html: str) -> dict | None:
             continue
 
         # ---- 数据行分发 ----
-        if section == "fin" and row[0] and row[0][:1].isdigit() and any(
-                k in row[0] for k in ("收益", "利润", "净值")):
-            # 数字编号开头(1.本期已实现收益/2.本期利润/...); 排除"注：2、本期已实现
-            # 收益指..."等注释长行(其数字列恰为 None, 会覆盖真值)
-            for col, label in fin_cols:
-                v = _num(row[col]) if col < len(row) else None
-                if v is None:
-                    continue
-                if re.fullmatch(r"[\d,.\-\s]*", label or ""):
-                    continue  # 纯数字/符号串 = 值碎片(页码/金额残段), 非类别标签
-                m = metric.setdefault(label, {"class_code": label})
-                if "已实现收益" in row[0]:
-                    m["profit_realized"] = v
-                elif "本期利润" in row[0] and "加权" not in row[0]:
-                    m["profit_period"] = v
-                elif "加权平均" in row[0]:
-                    m["avg_profit_per_share"] = v
-                elif "资产净值" in row[0]:
-                    m["tna_class"] = v
-                elif "份额净值" in row[0]:
-                    m["nav_end"] = v
-            continue
+        if section == "fin" and row and row[0]:
+            # 项目行: '1.本期已实现收益'(季报编号式)或'本期已实现收益'(中/年报
+            # 无编号式); 注释长行(注：1.本期已实现收益指...)由 _fin_key 长度护栏排除
+            key = _fin_key(re.sub(r"^\s*\d+\s*[\.、．]\s*", "", row[0]))
+            if key is not None:
+                for col, label in fin_cols:
+                    v = _num(row[col]) if col < len(row) else None
+                    if v is None:
+                        continue
+                    if label and re.fullmatch(r"[\d,.\-\s]*", label):
+                        continue  # 纯数字/符号串 = 值碎片(页码/金额残段); 空串=基金级放行
+                    m = metric.setdefault(label, {"class_code": label})
+                    m[key] = v
+                continue
         if section == "asset" and head.isdigit() and len(row) >= 3 \
                 and "其中" not in joined:
             alloc.append({"asset_class": "1", "item_name": row[1][:100],
-                          "amount": _num(row[2]), "pct_asset": _num(row[3]),
+                          "amount": _num(row[2]),
+                          "pct_asset": _pct(_num(row[3]) if len(row) > 3 else None),
                           "pct_tna": None})
             continue
         if section == "industry" and len(row) >= 3 and head != "A" or (
                 section == "industry" and head == "A" and len(row) >= 4):
-            name = head if (len(head) == 1 and head.isalpha()) else head
-            amount = _num(row[2]) if len(row) > 2 else None
-            pct = _num(row[3]) if len(row) > 3 else None
-            if name and not name.startswith("行业类别"):
+            if len(row) == 3 and _num(row[1]) is not None:
+                # QDII 3列 [行业名, 公允价值, 占净值比] (486001 HY 实证)
+                name, amount, pct = head, _num(row[1]), _pct(_num(row[2]))
+            else:
+                name = head
+                amount = _num(row[2]) if len(row) > 2 else None
+                pct = _pct(_num(row[3]) if len(row) > 3 else None)
+            if name and not name.startswith("行业类别") \
+                    and not re.fullmatch(r"[\d\s]*", name):
                 alloc.append({"asset_class": "2",
                               "item_name": (("[港股通] " if hk else "") + name)[:100],
                               "amount": amount, "pct_asset": None, "pct_tna": pct})
@@ -213,7 +307,7 @@ def parse_instance(html: str) -> dict | None:
                 and row[1] and "品种" not in row[1]:
             alloc.append({"asset_class": "4", "item_name": row[1][:100],
                           "amount": _num(row[2]), "pct_asset": None,
-                          "pct_tna": _num(row[3])})
+                          "pct_tna": _pct(_num(row[3]))})
             continue
         if section == "holding" and head.isdigit() and len(row) >= 3:
             hold_rank += 1
@@ -233,14 +327,19 @@ def parse_instance(html: str) -> dict | None:
                                 "quantity": _num(row[3]) if len(row) > 3 else None,
                                 "mkt_value": mkt, "pct_tna": pct})
             continue
-        if section == "share" and (row[0].startswith(("期初基金份额", "本期申购",
+        if section == "share" and is_quarter and (
+                row[0].startswith(("期初基金份额", "本期申购",
             "本期赎回", "期末基金份额")) or "本期申购" in row[0] or "本期赎回" in row[0]):
             for col, label in share_cols:
                 v = _num(row[col]) if col < len(row) else None
                 if v is None:
                     continue
-                if re.fullmatch(r"[\d,.\-\s]*", label or ""):
-                    continue  # 纯数字/符号串 = 值碎片(页码/金额残段), 非类别标签
+                if not label or len(label) < 2 or re.search(
+                        r"本期|期间|项目|报告期|可比|合计|\d{4}年", label) \
+                        or re.fullmatch(r"[\d,.\-\s]*", label):
+                    # 期间占位/标题残片/单字符碎片 ≠ 份额类别(类别标签为全类别名,
+                    # 'A'单字符只见于中/年报类别标题式, 其份额表列位不对齐不入)
+                    continue
                 m = metric.setdefault(label, {"class_code": label})
                 if "期初" in row[0]:
                     m["shares_begin"] = v
