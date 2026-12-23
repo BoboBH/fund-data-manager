@@ -313,3 +313,18 @@ def test_parse_instance_q3_sample(tmp_path):
     bonds = [h for h in r["holding"] if h["asset_type"] == "债券"]
     assert len(bonds) == 5 and bonds[0]["rank"] == 1
     assert json.dumps(r["alloc"][:1], default=str)
+
+
+def test_parse_instance_toc_only_no_data(tmp_path):
+    """bulletin 只是索引: 实例页无可解析数据行(如纯目录页) → parse 返回空四表,
+    pipeline 守卫不写 statement(只台账 noevent)。"""
+    from bs4 import BeautifulSoup
+    from funddm.eid.fund_rpt_xbrl import parse_instance
+    html = ('<html><head><title>XBRL</title></head><body>'
+            '<table><tr><td>目录全部展开 目录全部收拢 主要财务指标和基金净值表现 '
+            '基金净值表现 基金份额净值增长率及其与同期业绩比较基准收益率的比较 '
+            '其他指标 管理人报告 投资组合报告 其他资产构成 开放式基金份额变动 '
+            '备查文件目录</td></tr></table></body></html>')
+    r = parse_instance(html)
+    # 纯目录页: 标题/期末日提取失败 → None(pipeline 守卫不写 statement)
+    assert r is None

@@ -261,7 +261,11 @@ class EidFundRptPipeline(DocumentPipeline):
         bid = row["ANNOUNCE_DETAIL_ID"]
         html, _ = self._ensure_xbrl_html(row)
         parsed = parse_instance(html) if html else None
-        if not parsed or not parsed.get("metric"):
+        # bulletin 只是索引: 实例页解析不出任何数据行(四子表全空)→ 不写 statement,
+        # 仅台账 noevent 留痕(bulletin 无数据时不落报告实体)
+        data_rows = (sum(len(parsed.get(k) or []) for k in
+                         ("metric", "holding", "alloc", "perf")) if parsed else 0)
+        if not parsed or data_rows == 0:
             with self.engine.begin() as c:
                 self._ledger(c, str(bid), "DONE", "noevent:无XBRL实例或解析为空")
             return {"noevent": 1}
