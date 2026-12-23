@@ -11,7 +11,9 @@
 --    重发/更正公告为不同 BULLETIN_ID → 各自成行，历史版本保留不删除。
 -- 4. RPT_TYPE 显式存储；主基金层面以 EID_FUND_ID 挂接 eid_fund_info，
 --    多份额类别不重复登记（份额级数据在 metric/perf 子表按 CLASS_CODE 承载）。
--- 5. UK (BULLETIN_ID)：源公告唯一键，满足表规范唯一键要求且天然防重。
+-- 5. UK (EID_FUND_ID, RPT_TYPE, PERIOD_END)：一份报告一行的强幂等口径
+--    (2026-12-23 改造: 原 BULLETIN_ID 锚在双链路下同报告双 id 致重复,
+--    统一后重发/更正公告按同 UK ODKU 覆盖, BULLETIN_ID 保留为溯源列)。
 -- ============================================================================
 
 DROP TABLE IF EXISTS `eid_fund_rpt_statement`;
@@ -29,7 +31,7 @@ CREATE TABLE `eid_fund_rpt_statement` (
   `TIME_UPDATE`           timestamp       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
 
   PRIMARY KEY (`ID`),
-  UNIQUE KEY `uk_bulletin` (`BULLETIN_ID`),
+  UNIQUE KEY `uk_fund_type_period` (`EID_FUND_ID`, `RPT_TYPE`, `PERIOD_END`),
   KEY `idx_fund_period` (`EID_FUND_ID`, `PERIOD_END`)
 )
   COMMENT='EID基金定期报告主表【EID数据源表：数据源为EID披露的基金季报/半年报/年报，PDF结构化解析落地】（一份报告一行，子表经STATEMENT_ID挂接）';

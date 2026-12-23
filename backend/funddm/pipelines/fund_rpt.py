@@ -268,15 +268,25 @@ class EidFundRptPipeline(DocumentPipeline):
 
         st_row = _mk_statement(row, parsed)
         with self.engine.begin() as c:
+            # 先删后插按强幂等 UK (EID_FUND_ID, RPT_TYPE, PERIOD_END):
+            # 同报告重处理(含换源锚) → 同 UK → 先删后插不增殖
             for tbl in _RPT_TABLES:
                 c.execute(sa.text(f"DELETE FROM {tbl} WHERE STATEMENT_ID IN "
                                   "(SELECT ID FROM eid_fund_rpt_statement "
-                                  "WHERE BULLETIN_ID=:b)"), {"b": bid})
-            c.execute(sa.text("DELETE FROM eid_fund_rpt_statement WHERE BULLETIN_ID=:b"),
-                      {"b": bid})
+                                  "WHERE EID_FUND_ID=:f AND RPT_TYPE=:t "
+                                  "AND PERIOD_END=:p)"),
+                          {"f": st_row["EID_FUND_ID"], "t": st_row["RPT_TYPE"],
+                           "p": st_row["PERIOD_END"]})
+            c.execute(sa.text("DELETE FROM eid_fund_rpt_statement "
+                              "WHERE EID_FUND_ID=:f AND RPT_TYPE=:t AND PERIOD_END=:p"),
+                      {"f": st_row["EID_FUND_ID"], "t": st_row["RPT_TYPE"],
+                       "p": st_row["PERIOD_END"]})
             c.execute(INS_STATEMENT, st_row)
             sid = c.execute(sa.text("SELECT ID FROM eid_fund_rpt_statement "
-                                    "WHERE BULLETIN_ID=:b"), {"b": bid}).scalar()
+                                    "WHERE EID_FUND_ID=:f AND RPT_TYPE=:t "
+                                    "AND PERIOD_END=:p"),
+                            {"f": st_row["EID_FUND_ID"], "t": st_row["RPT_TYPE"],
+                             "p": st_row["PERIOD_END"]}).scalar()
 
             def _bind(m: dict) -> dict:
                 # 参数归一: 解析器 dict 缺键 → None(INSERT 全列命名参数);
