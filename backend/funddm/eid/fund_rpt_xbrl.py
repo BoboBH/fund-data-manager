@@ -27,7 +27,8 @@ from bs4 import BeautifulSoup
 
 STAGE_MAP = [
     ("过去三个月", "3M"), ("过去六个月", "6M"), ("过去一年", "1Y"),
-    ("过去三年", "3Y"), ("过去五年", "5Y"), ("自基金合同生效", "INCE"),
+    ("过去两年", "2Y"), ("过去三年", "3Y"), ("过去五年", "5Y"),
+    ("过去七年", "7Y"), ("过去十年", "10Y"), ("自基金合同生效", "INCE"),
 ]
 _DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
@@ -224,6 +225,10 @@ def parse_instance(html: str) -> dict | None:
         # 占比列 → 显式关 asset 节(288101 FY/HY IndexError 实证)
         if section == "asset" and "回购融资" in joined:
             section = None
+        # QDII 权益持仓后的「本期累计买入/卖出」表同为公司名版式, 不关会把
+        # 买卖金额当期末市值(486001 FY 实证)
+        if section == "holding" and any(t in joined for t in ("累计买入", "累计卖出")):
+            section = None
         if any(t in joined for t in ("主要财务指标", "数据和指标")) \
                 and "本期已实现收益" not in joined:
             section = "fin"
@@ -251,6 +256,12 @@ def parse_instance(html: str) -> dict | None:
         if "债券代码" in joined:
             section, hold_type, hold_rank = "holding", "债券", 0
             continue
+        if "公司名称" in joined and "（中文）" in joined:
+            # QDII 权益持仓 [序号|英文公司名|中文公司名|ISIN|市场|国家|数量|公允|占比]
+            # — A股版式锚('股票名称')抓不到; 锚'公司名称（中文）'避开只有英文列的
+            # 买入/卖出表(486001 FY/HY 实证)
+            section, hold_type, hold_rank = "holding", "股票", 0
+            continue
         if "其他资产构成" in joined:
             section, hold_type, hold_rank = "holding", "应收", 0
             continue
@@ -260,10 +271,16 @@ def parse_instance(html: str) -> dict | None:
             share_cols = [(i, h) for i, h in _mkcol(row)
                           if not re.fullmatch(r"[\d,.\-\s]*", h)]
             continue
-        pm = re.search(r"的比较\s*([一-龥A-Za-z0-9]{2,30}?)(?=\s*：|\s|$)", joined)
-        if pm and "净值增长率" in joined:
-            cur_class = (pm.group(1).strip()[:20]) or "主基金"
-            section = "perf"
+        if len(row) <= 2 and row[0] and ("净值增长率" in row[0] or "净值收益率" in row[0]) \
+                and "比较基准" in row[0]:
+            # 净值表现表标题行(≤2格): 类别后缀式('…收益率的比较中欧远见…A', A股
+            # 多类各一行)取后缀为类别; 无后缀(货基/QDII/通用导语) → 基金级('');
+            # 含'变动'为累计净值图表节标题, 跳过(不切节)。数据表头行(≥3格含
+            # 阶段/①②列)天然被 len 排除
+            if "变动" not in joined:
+                sm = re.search(r"收益率的比较\s*([一-龥A-Za-z0-9（）]{2,20})$", row[0])
+                cur_class = sm.group(1)[:20] if sm else ""
+                section = "perf"
             continue
 
         # ---- 数据行分发 ----
@@ -357,6 +374,10 @@ def parse_instance(html: str) -> dict | None:
                     stage = st
                     break
             if stage:
+                # 同类别×阶段只收首现(货基等无后缀双表 A/B 不可分, 取首表=先披露类别)
+                if any(p["class_code"] == cur_class and p["stage"] == stage
+                       for p in perf):
+                    continue
                 nums = [_num(c) for c in row[1:5]] + [None] * 4
                 perf.append({"class_code": cur_class, "stage": stage,
                              "nav_ret": nums[0], "nav_std": nums[1],
