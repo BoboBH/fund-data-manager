@@ -229,6 +229,47 @@ def test_failure_isolation_failed_ledger_continue(clean_db, tmp_path):
     assert [u for u, _ in stats2["failed"]] == ["999701"]
 
 
+class SkipDemoPipeline(DemoPipeline):
+    """skip_doc 钩子演示子类: skip_udids 内的份返回跳过原因(结构性不可处理)。"""
+
+    def __init__(self, *a, skip_udids=(), **kw):
+        super().__init__(*a, **kw)
+        self._skip = set(skip_udids)
+
+    def skip_doc(self, row):
+        udid = str(row["ANNOUNCE_DETAIL_ID"])
+        return f"结构不可处理 {udid}" if udid in self._skip else None
+
+
+def test_skip_doc_hook_ledger_done_no_retry(clean_db, tmp_path):
+    """skip_doc 钩子: 命中份不经 ensure_pdf/process_doc 直接跳过, 台账 DONE
+    (skip: 原因) 留痕防重扫(noevent 同口径, 不产 FAILED 重试循环), stats 按
+    需计 skipped_precheck; 重跑 DONE_SEEN 反连接排除全跳过。"""
+    engine = clean_db
+    store = RawStore(str(tmp_path))
+    _seed_disk_pdfs(engine, store, [(999701, 999801, D1), (999702, 999802, D2)])
+    pipe = SkipDemoPipeline(engine, FakeClient(), store, S, skip_udids={"999701"})
+
+    stats = pipe.run(START, "2027-01-01")
+
+    assert stats["status"] == "DONE" and stats["error"] is None
+    assert stats["announcements"] == 2 and stats["skipped_precheck"] == 1
+    assert stats["processed"] == 1 and stats["failed"] == []
+    assert [u for u, _ in pipe.seen] == ["999702"]  # 跳过份不进 process_doc
+    with engine.begin() as c:
+        led = {r["TARGET_ID"]: r for r in c.execute(t_process_log.select().where(
+            t_process_log.c.PROCESS_TYPE == PTYPE)).mappings().all()}
+    assert led["999701"]["STATUS"] == "DONE"
+    assert led["999701"]["DETAIL"].startswith("skip:")
+    assert led["999702"]["STATUS"] == "DONE"
+
+    # 重跑: 跳过份已 DONE_SEEN → 反连接排除, 无重试循环; 本轮零跳过键不出现
+    stats2 = SkipDemoPipeline(engine, FakeClient(), store, S,
+                              skip_udids={"999701"}).run(START, "2027-01-01")
+    assert stats2["skipped_done"] == 2 and stats2["processed"] == 0
+    assert stats2["failed"] == [] and "skipped_precheck" not in stats2
+
+
 def test_order_desc_and_limit(clean_db, tmp_path):
     """排序: order_desc=True 最新优先(既有 pipeline 缺省口径), False 最旧优先;
     limit 截断待处理清单(排序后取前 N, 最新优先时保最新)。"""

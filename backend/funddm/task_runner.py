@@ -71,6 +71,11 @@ TASK_REGISTRY: dict[str, dict] = {
                  "{start}", "--end", "{end}"],
         "desc": "EID 季报/年报解析(XBRL优先, 五表落地; start/end 扫描窗口)",
     },
+    "manager_change_pipeline": {
+        "argv": ["{python}", "-m", "funddm.cli", "manager-change-pipeline",
+                 "--days", "{days}"],
+        "desc": "经理变更公告pipeline(FC100050, XBRL优先/PDF回退; 台账防重复; days 如 10)",
+    },
     "subs_pipeline": {
         "argv": ["{python}", "-m", "funddm.cli", "subs-pipeline", "--days", "{days}"],
         "desc": "申赎状态公告(FC190090/100/110 三类; 台账防重复; days 如 10)",

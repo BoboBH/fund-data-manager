@@ -110,8 +110,14 @@ def _brow(udid, uid, code, rc, rname, udate=UDATE, pdf_path=None):
             "FETCH_ID": 1}
 
 
+# 批次哨兵条件: 测试批次 scope.start=未来哨兵窗(SD_WIN), 真站批次 start≤今日
+# —— 12-22 起容器日链在此共享库写真 subs_parse 台账/subs_pipeline 批次行,
+#    清理/残留必须按哨兵条件收口, 否则删真行/误报残留(dev 隔离纪律)
+BATCH_PAT = f'%"{SD_WIN}"%'
+
+
 def _wipe(engine):
-    """哨兵条件清理(前后各一次); 批次按专域。"""
+    """哨兵条件清理(前后各一次); 批次按专域+哨兵窗(不碰真站批次行)。"""
     with engine.begin() as c:
         c.execute(t_bulletin.delete().where(sa.or_(
             t_bulletin.c.FUND_CODE.in_(CODES),
@@ -122,11 +128,12 @@ def _wipe(engine):
             t_process_log.c.PROCESS_TYPE == PTYPE,
             t_process_log.c.TARGET_ID.in_(TARGETS)))
         c.execute(t_crawl_batch.delete().where(
-            t_crawl_batch.c.DOMAIN == BATCH_DOM))
+            sa.and_(t_crawl_batch.c.DOMAIN == BATCH_DOM,
+                    t_crawl_batch.c.SCOPE_JSON.like(BATCH_PAT))))
 
 
 def _residual(engine) -> int:
-    """残留哨兵行数(公告/落地表/台账/批次四个落点全查)。"""
+    """残留哨兵行数(公告/落地表/台账/批次四个落点全查, 全部哨兵条件收口)。"""
     with engine.begin() as c:
         return sum(
             c.execute(sa.text(q)).scalar() for q in (
@@ -135,8 +142,10 @@ def _residual(engine) -> int:
                 f"UPLOAD_INFO_DETAIL_ID IN (999301,999302,999303,999304)",
                 "SELECT COUNT(*) FROM eid_fund_subs_ann "
                 "WHERE ANNOUNCE_DETAIL_ID IN (999301,999302,999303,999304)",
-                f"SELECT COUNT(*) FROM eid_process_log WHERE PROCESS_TYPE='{PTYPE}'",
-                f"SELECT COUNT(*) FROM eid_crawl_batch WHERE DOMAIN='{BATCH_DOM}'",
+                f"SELECT COUNT(*) FROM eid_process_log WHERE PROCESS_TYPE='{PTYPE}' "
+                "AND TARGET_ID IN (999301,999302,999303,999304)",
+                f"SELECT COUNT(*) FROM eid_crawl_batch WHERE DOMAIN='{BATCH_DOM}' "
+                f"AND SCOPE_JSON LIKE '{BATCH_PAT}'",
             ))
 
 
@@ -386,7 +395,8 @@ def test_stats_shape_and_budget_stop(clean_db, tmp_path):
         assert c.execute(sa.text("SELECT COUNT(*) FROM eid_fund_subs_ann "
                                  "WHERE ANNOUNCE_DETAIL_ID IN (999301,999302,999303)")).scalar() == 0
         assert c.execute(sa.text("SELECT COUNT(*) FROM eid_process_log "
-                                 "WHERE PROCESS_TYPE='subs_parse'")).scalar() == 0
+                                 "WHERE PROCESS_TYPE='subs_parse' AND TARGET_ID "
+                                 "IN (999301,999302,999303)")).scalar() == 0
     stats2 = subs_pipeline(engine, FakeClient(), store, S, start_date=SD_WIN,
                            end_date=ED_WIN, limit=3,
                            fund_codes=CODES)     # 护栏放开: 恢复常规处理路径
@@ -434,3 +444,36 @@ def test_failed_isolation_bad_pdf(clean_db, tmp_path):
     assert led["999303"]["STATUS"] == "DONE" and led["999304"]["STATUS"] == "FAILED"
     assert "boom download" in led["999304"]["DETAIL"]
     assert p is None                                # 下载炸: 不回填 PDF_PATH
+
+
+def test_null_fund_code_skipped_not_failed(clean_db, tmp_path):
+    """无 FUND_CODE 公告(公司级/索引行缺基金码, 实证 1705629 等): skip_doc
+    → 台账 DONE(skip:) 留痕, 不产事件行不进 failed, 不触发 PDF 下载; 重跑
+    DONE_SEEN 反连接排除 —— 修复前撞 NOT NULL 记 FAILED 每日重试每日败。"""
+    engine = clean_db
+    store = RawStore(str(tmp_path))
+    _seed(engine, [_brow(999304, 999404, None, "FC190100",
+                         "ZZSB公司级申赎公告(无基金码)")])
+
+    stats = subs_pipeline(engine, FakeClient(), store, S, start_date=SD_WIN,
+                          end_date=ED_WIN)         # 全市场扫窗: 哨兵未来日期恰唯一
+
+    assert stats["status"] == "DONE" and stats["error"] is None
+    assert stats["announcements"] == 1 and stats["skipped_precheck"] == 1
+    assert stats["processed"] == 0 and stats["failed"] == []
+    assert stats["events"] == 0
+    with engine.begin() as c:
+        led = c.execute(sa.text("SELECT STATUS, DETAIL FROM eid_process_log "
+                                "WHERE PROCESS_TYPE='subs_parse' "
+                                "AND TARGET_ID='999304'")).mappings().one()
+        n_ann = c.execute(sa.text("SELECT COUNT(*) FROM eid_fund_subs_ann "
+                                  "WHERE ANNOUNCE_DETAIL_ID=999304")).scalar()
+    assert led["STATUS"] == "DONE" and led["DETAIL"].startswith("skip:")
+    assert n_ann == 0                               # 不产事件行
+
+    # 重跑: 跳过份已 DONE_SEEN → 反连接排除, 不再重试(修复前 FAILED 循环)
+    stats2 = subs_pipeline(engine, FakeClient(), store, S, start_date=SD_WIN,
+                           end_date=ED_WIN)
+    assert stats2["announcements"] == 1 and stats2["skipped_done"] == 1
+    assert stats2["processed"] == 0 and stats2["failed"] == []
+    assert "skipped_precheck" not in stats2

@@ -55,6 +55,19 @@ def test_chains_spec():
     assert by["subs_1200"] == ["subs_pipeline"]
 
 
+# ---- 守卫: 链引用任务必须已注册 ----
+
+def test_chain_tasks_all_registered():
+    """CHAINS 引用的每个任务必须在 TASK_REGISTRY 注册 —— 防调度链引用未注册
+    任务(2026-12-23 实证: manager_change_0800 引用未注册的 manager_change_
+    pipeline, 每天 08:00 start_task KeyError 静默失败, 仅 docker log 一行,
+    无 run 记录, /schedules 照常推进 next_run)。"""
+    from funddm.task_runner import TASK_REGISTRY
+    missing = sorted({j["task"] for c in CHAINS for j in c["jobs"]}
+                     - set(TASK_REGISTRY))
+    assert missing == [], f"CHAINS 引用了未注册任务: {missing}"
+
+
 # ---- 串行编排(fake runner/poller, 无进程无网络) ----
 
 def _mk_runner(fail_tasks=(), busy_tasks=()):

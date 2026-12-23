@@ -157,6 +157,14 @@ class DocumentPipeline(abc.ABC):
         内自行补调 ensure_pdf(row)。默认 False(保持旧流程)。"""
         return False
 
+    def skip_doc(self, row: dict) -> str | None:
+        """预检跳过钩子(2026-12-23): 返回原因串 = 该份结构性不可处理 → 不经
+        ensure_pdf/process_doc 直接跳过, 台账 DONE("skip: 原因") 留痕防重扫
+        (noevent 同口径, 不产 FAILED 重试循环), stats["skipped_precheck"] 计数
+        (键仅在有跳过时出现)。默认 None(不跳过, 保持旧流程)。适用: 源行缺
+        关键列(如 subs 无 FUND_CODE 撞落地表 NOT NULL)等永不可处理份。"""
+        return None
+
     def ensure_pdf(self, row: dict) -> tuple[str | None, str | None]:
         """确保单份公告 PDF 已归档, 返回 (RAW 相对路径, 全文文本)。
 
@@ -189,7 +197,8 @@ class DocumentPipeline(abc.ABC):
         budget_min 为时间预算(分钟), 超出即停(正常收尾)。返回 stats:
         {"status", "announcements": 窗口公告数, <success_key>: 成功份数,
         "failed": [(UDID, 错误摘要)...], "skipped_done": DONE 跳过数, "error",
-        "budget_stop"(超预算时), **process_doc 数值摘要}。"""
+        "budget_stop"(超预算时), "skipped_precheck"(skip_doc 命中时),
+        **process_doc 数值摘要}。"""
         stats: dict = {"status": "DONE", "announcements": 0, "failed": [],
                        "skipped_done": 0, "error": None}
         if self.success_key:
@@ -227,6 +236,12 @@ class DocumentPipeline(abc.ABC):
                     break
                 udid = str(row["ANNOUNCE_DETAIL_ID"])
                 try:
+                    reason = self.skip_doc(row)
+                    if reason is not None:  # 结构性不可处理: DONE 留痕防重扫
+                        with self.engine.begin() as c:
+                            self._ledger(c, udid, "DONE", f"skip: {reason}"[:1000])
+                        stats["skipped_precheck"] = stats.get("skipped_precheck", 0) + 1
+                        continue
                     if self.prefer_xbrl(row):
                         text = None  # XBRL 优先: 不预取 PDF(单请求解析; 回退时子类自补)
                     else:

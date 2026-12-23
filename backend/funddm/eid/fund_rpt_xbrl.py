@@ -64,6 +64,10 @@ def _rpt_type(period_end, title: str) -> str:
     q = re.search(r"第(\d)季度", title or "")
     if q:
         return f"Q{q.group(1)}"
+    if "中期" in (title or ""):
+        return "HY"   # 中期报告(半年度)
+    if "年度" in (title or ""):
+        return "FY"   # 年度报告
     m = _DATE_RE.search(period_end or "")
     if not m:
         return ""
@@ -79,7 +83,8 @@ def parse_instance(html: str) -> dict | None:
 
     # ---- 主表: 标题/期末日/公告日 ----
     title = announce = period_end = ""
-    m = re.search(r"([^|\n]{10,80}?证券投资基金[^|\n]{2,30}?报告)", flat_all)
+    # 货币市场基金等品种全称不含"证券投资基金"(2026-12-22 货基实例实证) → 泛化匹配
+    m = re.search(r"([^|\n]{10,80}?基金[^|\n]{2,30}?报告)", flat_all)
     if m:
         title = m.group(1).strip()
     m2 = re.search(r"(\d{4}-\d{2}-\d{2})", flat_all)
@@ -157,7 +162,7 @@ def parse_instance(html: str) -> dict | None:
             # 份额变动表头行(首列='项目'); 数据行(期初/申购/赎回/期末开头)不重置
             section = "share"
             share_cols = [(i, h) for i, h in _mkcol(row)
-                          if not re.fullmatch(r"[\d,.]+", h)]
+                          if not re.fullmatch(r"[\d,.\-\s]*", h)]
             continue
         pm = re.search(r"的比较\s*([一-龥A-Za-z0-9]{2,30}?)(?=\s*：|\s|$)", joined)
         if pm and "净值增长率" in joined:
@@ -174,6 +179,8 @@ def parse_instance(html: str) -> dict | None:
                 v = _num(row[col]) if col < len(row) else None
                 if v is None:
                     continue
+                if re.fullmatch(r"[\d,.\-\s]*", label or ""):
+                    continue  # 纯数字/符号串 = 值碎片(页码/金额残段), 非类别标签
                 m = metric.setdefault(label, {"class_code": label})
                 if "已实现收益" in row[0]:
                     m["profit_realized"] = v
@@ -216,11 +223,15 @@ def parse_instance(html: str) -> dict | None:
                                 "quantity": None, "mkt_value": _num(row[2]),
                                 "pct_tna": None})
             else:
+                # 从右锚定数值(列数随品种/面值列变化): 占比=最末, 市值=次末
+                pct = _num(row[-1])
+                mkt = _num(row[-2]) if len(row) > 2 else None
+                if pct is not None and abs(pct) > 1000:
+                    pct, mkt = None, None   # 错位护栏: 巨值=列错位, 弃
                 holding.append({"asset_type": hold_type, "symbol": row[1][:50],
                                 "name": row[2][:200], "rank": hold_rank,
                                 "quantity": _num(row[3]) if len(row) > 3 else None,
-                                "mkt_value": _num(row[4]) if len(row) > 4 else None,
-                                "pct_tna": _num(row[5]) if len(row) > 5 else None})
+                                "mkt_value": mkt, "pct_tna": pct})
             continue
         if section == "share" and (row[0].startswith(("期初基金份额", "本期申购",
             "本期赎回", "期末基金份额")) or "本期申购" in row[0] or "本期赎回" in row[0]):
@@ -228,6 +239,8 @@ def parse_instance(html: str) -> dict | None:
                 v = _num(row[col]) if col < len(row) else None
                 if v is None:
                     continue
+                if re.fullmatch(r"[\d,.\-\s]*", label or ""):
+                    continue  # 纯数字/符号串 = 值碎片(页码/金额残段), 非类别标签
                 m = metric.setdefault(label, {"class_code": label})
                 if "期初" in row[0]:
                     m["shares_begin"] = v

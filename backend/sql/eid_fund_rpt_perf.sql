@@ -33,3 +33,4 @@ CREATE TABLE `eid_fund_rpt_perf` (
   KEY `idx_class_stage` (`CLASS_CODE`, `STAGE`)
 )
   COMMENT='EID基金报告业绩表现长表【EID数据源表：数据源为EID披露的基金季报/年报净值表现章节，PDF结构化解析落地】（份额类别×业绩阶段，一行=一类别一阶段）';
+  

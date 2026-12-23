@@ -82,6 +82,14 @@ class SubsPipeline(DocumentPipeline):
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
         return {"fund_codes": self.fund_codes, "start": start_date, "limit": limit}
 
+    def skip_doc(self, row: dict) -> str | None:
+        """无 FUND_CODE 公告(公司级/索引行缺基金码, 实证 1705629 等 4 条/日):
+        事件表 FUND_CODE NOT NULL 永不可落地 → 预检跳过, 不走 FAILED 每日重试
+        循环(2026-12-23 缺陷修复)。"""
+        if not row.get("FUND_CODE"):
+            return f"无FUND_CODE rc={row['REPORT_CODE']} {row['REPORT_NAME'][:60]}"
+        return None
+
     def process_doc(self, row: dict, text: str | None) -> dict:
         """申赎业务: derive_action → UK ODKU 落地 eid_fund_subs_ann + DONE 台账
         (同事务原子)。语义不明(None)不产行, DONE(noevent) 留痕。返回 stats 摘要。"""
