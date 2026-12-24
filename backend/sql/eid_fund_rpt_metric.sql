@@ -18,6 +18,7 @@ CREATE TABLE `eid_fund_rpt_metric` (
   `ID`                    bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '自增主键',
   `STATEMENT_ID`          bigint unsigned NOT NULL COMMENT '报告ID（逻辑外键→eid_fund_rpt_statement.id）',
   `CLASS_CODE`            varchar(20)     NOT NULL DEFAULT '' COMMENT '份额类别代码（EID季报按类别并列披露：如中银稳进睿利债券发起A/C各自一行；空串=主基金级合计/年报主基金字段）',
+  `FUND_CODE`             varchar(20)     NOT NULL DEFAULT '' COMMENT '份额类别基金交易代码（解析自报告基金产品概况"下属N级基金的交易代码"成对行，按简称列位对齐；空串=基金级/未披露类别码，此时即本基金代码）',
 
   -- ---- 季报主要财务指标（元，期间，类别级） ----------------------------------
   `PROFIT_REALIZED`       decimal(22,2)   DEFAULT NULL COMMENT '本期已实现收益（元；EID季报主要财务指标第1项）',

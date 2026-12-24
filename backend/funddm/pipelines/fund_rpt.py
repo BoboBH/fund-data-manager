@@ -42,12 +42,14 @@ INS_STATEMENT = sa.text(
     "VALUES (:BULLETIN_ID, :EID_FUND_ID, :RPT_TYPE, :PERIOD_START, :PERIOD_END, "
     ":ANNOUNCE_DATE, :TITLE, :SRC_PDF_RAW_PATH)")
 INS_METRIC = sa.text(
-    "INSERT INTO eid_fund_rpt_metric (STATEMENT_ID, CLASS_CODE, PROFIT_REALIZED, "
-    "PROFIT_PERIOD, AVG_PROFIT_PER_SHARE, TNA_CLASS, NAV_END, SHARES_BEGIN, "
-    "SHARES_END, PURCH_SHARES, REDEM_SHARES) VALUES (:STATEMENT_ID, :CLASS_CODE, "
-    ":PROFIT_REALIZED, :PROFIT_PERIOD, :AVG_PROFIT_PER_SHARE, :TNA_CLASS, "
-    ":NAV_END, :SHARES_BEGIN, :SHARES_END, :PURCH_SHARES, :REDEM_SHARES) "
-    "ON DUPLICATE KEY UPDATE PROFIT_REALIZED=VALUES(PROFIT_REALIZED), "
+    "INSERT INTO eid_fund_rpt_metric (STATEMENT_ID, CLASS_CODE, FUND_CODE, "
+    "PROFIT_REALIZED, PROFIT_PERIOD, AVG_PROFIT_PER_SHARE, TNA_CLASS, NAV_END, "
+    "SHARES_BEGIN, SHARES_END, PURCH_SHARES, REDEM_SHARES) VALUES (:STATEMENT_ID, "
+    ":CLASS_CODE, :FUND_CODE, :PROFIT_REALIZED, :PROFIT_PERIOD, "
+    ":AVG_PROFIT_PER_SHARE, :TNA_CLASS, :NAV_END, :SHARES_BEGIN, :SHARES_END, "
+    ":PURCH_SHARES, :REDEM_SHARES) "
+    "ON DUPLICATE KEY UPDATE FUND_CODE=VALUES(FUND_CODE), "
+    "PROFIT_REALIZED=VALUES(PROFIT_REALIZED), "
     "PROFIT_PERIOD=VALUES(PROFIT_PERIOD), "
     "AVG_PROFIT_PER_SHARE=VALUES(AVG_PROFIT_PER_SHARE), TNA_CLASS=VALUES(TNA_CLASS), "
     "NAV_END=VALUES(NAV_END), SHARES_BEGIN=VALUES(SHARES_BEGIN), "
@@ -294,11 +296,15 @@ class EidFundRptPipeline(DocumentPipeline):
 
             def _bind(m: dict) -> dict:
                 # 参数归一: 解析器 dict 缺键 → None(INSERT 全列命名参数);
-                # 类别键为小写 class_code(解析器产出), 期间占位 → 基金级('')
+                # 类别键为小写 class_code(解析器产出), 期间占位 → 基金级('');
+                # FUND_CODE = 份额类别交易代码(产品概况"下属N级基金"简称/代码
+                # 成对行解析, 键为完整简称或类别后缀) → 缺失回退本基金代码
                 cc = (m.get("class_code") or "")
                 if "报告期" in cc:
                     cc = ""
+                cfc = parsed["statement"].get("class_fund_codes") or {}
                 return {"STATEMENT_ID": sid, "CLASS_CODE": cc,
+                        "FUND_CODE": cfc.get(cc) or (row.get("FUND_CODE") or ""),
                         "PROFIT_REALIZED": m.get("profit_realized"),
                         "PROFIT_PERIOD": m.get("profit_period"),
                         "AVG_PROFIT_PER_SHARE": m.get("avg_profit_per_share"),

@@ -198,6 +198,8 @@ def parse_instance(html: str) -> dict | None:
     hold_rank = 0
     cur_class = "主基金"
     hk = False
+    sub_names: list[str] = []   # 产品概况"下属N级基金的基金简称"行
+    sub_codes: list[str] = []   # "下属N级基金的交易代码"行(与简称列位对齐)
 
     def _mkcol(row: list[str]) -> list[tuple[int, str]]:
         """表头行 → [(列序, 类别标签)]: 跳过首列(项目名), 剔除日期区间与(元)。"""
@@ -278,6 +280,12 @@ def parse_instance(html: str) -> dict | None:
             section = "share"
             share_cols = [(i, h) for i, h in _mkcol(row)
                           if not re.fullmatch(r"[\d,.\-\s]*", h)]
+            continue
+        if len(row) >= 2 and row[0] and "下属" in row[0] and "基金简称" in row[0]:
+            sub_names = [c for c in row[1:] if c]
+            continue
+        if len(row) >= 2 and row[0] and "下属" in row[0] and "交易代码" in row[0]:
+            sub_codes = [c for c in row[1:] if c]
             continue
         if len(row) <= 2 and row[0] and ("净值增长率" in row[0] or "净值收益率" in row[0]) \
                 and "比较基准" in row[0]:
@@ -399,6 +407,21 @@ def parse_instance(html: str) -> dict | None:
                              "nav_ret": nums[0], "nav_std": nums[1],
                              "bench_ret": nums[2], "bench_std": nums[3]})
             continue
+
+    # ---- 份额类别→交易代码映射: "下属N级基金"简称/代码成对行按列位对齐,
+    # 类别键=完整简称+类别后缀(中/年报 metric 类别为后缀'A'/'C') ----
+    class_fund_codes: dict[str, str] = {}
+    if sub_names and sub_codes:
+        pref = sub_names[0]
+        for n in sub_names[1:]:
+            while pref and not n.startswith(pref):
+                pref = pref[:-1]
+        for n, cd in zip(sub_names, sub_codes):
+            class_fund_codes[n] = cd
+            suf = n[len(pref):].strip()
+            if suf:
+                class_fund_codes[suf] = cd
+    statement["class_fund_codes"] = class_fund_codes
 
     return {"statement": statement,
             "metric": [dict(sorted(m.items())) for m in metric.values()],
