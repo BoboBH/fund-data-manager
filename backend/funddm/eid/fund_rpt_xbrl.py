@@ -226,8 +226,12 @@ def parse_instance(html: str) -> dict | None:
         if section == "asset" and "回购融资" in joined:
             section = None
         # QDII 权益持仓后的「本期累计买入/卖出」表同为公司名版式, 不关会把
-        # 买卖金额当期末市值(486001 FY 实证)
-        if section == "holding" and any(t in joined for t in ("累计买入", "累计卖出")):
+        # 买卖金额当期末市值(486001 FY 实证); 附注区的停牌/回购抵押券/流通受限
+        # 表头含'股票名称'/'债券代码'锚词, 不关会被误捕且列错位(000032 FY
+        # NAME=回购到期日 117 行污染实证)
+        if section == "holding" and any(t in joined for t in
+                ("累计买入", "累计卖出", "停牌日期", "回购到期日",
+                 "流通受限部分的公允价值")):
             section = None
         if any(t in joined for t in ("主要财务指标", "数据和指标")) \
                 and "本期已实现收益" not in joined:
@@ -250,10 +254,10 @@ def parse_instance(html: str) -> dict | None:
         if "债券品种" in joined:
             section = "bondtype"
             continue
-        if "股票名称" in joined:
+        if "股票名称" in joined and "停牌" not in joined:
             section, hold_type, hold_rank = "holding", "股票", 0
             continue
-        if "债券代码" in joined:
+        if "债券代码" in joined and "回购到期日" not in joined:
             section, hold_type, hold_rank = "holding", "债券", 0
             continue
         if "公司名称" in joined and "（中文）" in joined:
