@@ -10,7 +10,8 @@
   alloc:     [{asset_class, item_name, amount, pct_asset, pct_tna}]
              asset_class: 1=大类资产/2=行业/4=债券品种
   holding:   [{asset_type, symbol, name, rank, mkt_value, pct_tna}]
-             asset_type: 股票(前十)/债券(前五)/应收(其他资产构成)
+             asset_type: 股票(前十/QDII持仓)/债券(前五+ABS) — 应收/其他资产
+             构成不入表(2026-12-24 用户指定)
 
 解析策略: bs4 全局提取 <tr> 行(单元格剥标签), 顺序遍历行列表——按【表头行
 锚点】切换当前节(资产组合/行业/债券品种/持仓/份额变动), 按【内容匹配】取
@@ -267,7 +268,9 @@ def parse_instance(html: str) -> dict | None:
             section, hold_type, hold_rank = "holding", "股票", 0
             continue
         if "其他资产构成" in joined:
-            section, hold_type, hold_rank = "holding", "应收", 0
+            # 存出保证金/应收清算款/应收利息等非债非股资产(用户 2026-12-24 指定
+            # 不入持仓表) → 只关节, 不捕行
+            section = None
             continue
         if "份额" in joined and "项目" in row[0] and len(row) > 2:
             # 份额变动表头行(首列='项目'); 数据行(期初/申购/赎回/期末开头)不重置
@@ -332,21 +335,15 @@ def parse_instance(html: str) -> dict | None:
             continue
         if section == "holding" and head.isdigit() and len(row) >= 3:
             hold_rank += 1
-            if hold_type == "应收":
-                holding.append({"asset_type": hold_type, "symbol": "",
-                                "name": row[1][:200], "rank": hold_rank,
-                                "quantity": None, "mkt_value": _num(row[2]),
-                                "pct_tna": None})
-            else:
-                # 从右锚定数值(列数随品种/面值列变化): 占比=最末, 市值=次末
-                pct = _num(row[-1])
-                mkt = _num(row[-2]) if len(row) > 2 else None
-                if pct is not None and abs(pct) > 1000:
-                    pct, mkt = None, None   # 错位护栏: 巨值=列错位, 弃
-                holding.append({"asset_type": hold_type, "symbol": row[1][:50],
-                                "name": row[2][:200], "rank": hold_rank,
-                                "quantity": _num(row[3]) if len(row) > 3 else None,
-                                "mkt_value": mkt, "pct_tna": pct})
+            # 从右锚定数值(列数随品种/面值列变化): 占比=最末, 市值=次末
+            pct = _num(row[-1])
+            mkt = _num(row[-2]) if len(row) > 2 else None
+            if pct is not None and abs(pct) > 1000:
+                pct, mkt = None, None   # 错位护栏: 巨值=列错位, 弃
+            holding.append({"asset_type": hold_type, "symbol": row[1][:50],
+                            "name": row[2][:200], "rank": hold_rank,
+                            "quantity": _num(row[3]) if len(row) > 3 else None,
+                            "mkt_value": mkt, "pct_tna": pct})
             continue
         if section == "share" and is_quarter and (
                 row[0].startswith(("期初基金份额", "本期申购",
