@@ -267,9 +267,10 @@ def parse_instance(html: str) -> dict | None:
             # 买入/卖出表(486001 FY/HY 实证)
             section, hold_type, hold_rank = "holding", "股票", 0
             continue
-        if "其他资产构成" in joined:
+        if "资产构成" in joined:
             # 存出保证金/应收清算款/应收利息等非债非股资产(用户 2026-12-24 指定
-            # 不入持仓表) → 只关节, 不捕行
+            # 不入持仓表) → 只关节, 不捕行; 标题有'其他资产构成'与年报版
+            # '期末其他各项资产构成'两种变体, 用公共词'资产构成'覆盖
             section = None
             continue
         if "份额" in joined and "项目" in row[0] and len(row) > 2:
@@ -313,16 +314,26 @@ def parse_instance(html: str) -> dict | None:
                           "pct_tna": None})
             continue
         if section == "industry" and len(row) >= 3 and head != "A" or (
-                section == "industry" and head == "A" and len(row) >= 4):
+                section == "industry" and head == "A" and len(row) >= 3):
             if len(row) == 3 and _num(row[1]) is not None:
                 # QDII 3列 [行业名, 公允价值, 占净值比] (486001 HY 实证)
                 name, amount, pct = head, _num(row[1]), _pct(_num(row[2]))
+            elif len(head) == 1 and head.isalpha() and _num(row[1]) is None:
+                # 证监会分类码与中文名分列 ['A','农、林、牧、渔业',值,比]
+                # → 取中文名(item_name 一律中文行业标识, 2026-12-24 用户指定)
+                name, amount = row[1], _num(row[2])
+                pct = _pct(_num(row[3]) if len(row) > 3 else None)
             else:
                 name = head
                 amount = _num(row[2]) if len(row) > 2 else None
                 pct = _pct(_num(row[3]) if len(row) > 3 else None)
+            if name:
+                # 中英双语裁英文('保健 Health Care'→'保健'); 剔标题串/合计
+                name = re.split(r"[A-Za-z]", name, maxsplit=1)[0].strip()
             if name and not name.startswith("行业类别") \
-                    and not re.fullmatch(r"[\d\s]*", name):
+                    and not re.fullmatch(r"[\d\s]*", name) \
+                    and len(name) <= 16 and name not in ("合计", "总计") \
+                    and "投资明细" not in name and "投资组合" not in name:
                 alloc.append({"asset_class": "2",
                               "item_name": (("[港股通] " if hk else "") + name)[:100],
                               "amount": amount, "pct_asset": None, "pct_tna": pct})
@@ -333,17 +344,21 @@ def parse_instance(html: str) -> dict | None:
                           "amount": _num(row[2]), "pct_asset": None,
                           "pct_tna": _pct(_num(row[3]))})
             continue
-        if section == "holding" and head.isdigit() and len(row) >= 3:
+        if section == "holding" and head.isdigit() and len(row) >= 3 \
+                and row[1] not in ("合计", "总计") \
+                and not re.search(r"\d{1,3}(,\d{3})+\.\d{2}$", row[1]):
+            # 金额碎片行(嵌套表拍平残段, symbol 格为逗号金额) → 弃
             hold_rank += 1
-            # 从右锚定数值(列数随品种/面值列变化): 占比=最末, 市值=次末
-            pct = _num(row[-1])
-            mkt = _num(row[-2]) if len(row) > 2 else None
-            if pct is not None and abs(pct) > 1000:
-                pct, mkt = None, None   # 错位护栏: 巨值=列错位, 弃
+            # 从右向左收集数值格(跳过'是/否'关联方尾列/文字列): 占比=最右数值,
+            # 市值=次右, 数量=再次(存在才填)。兼容: 债券6列/股票9列(QDII)/
+            # FOF持有基金8列(尾列是/否)/REITs项目列
+            nums = [j for j in range(len(row) - 1, 2, -1) if _num(row[j]) is not None]
+            pct = _pct(_num(row[nums[0]])) if nums else None
+            mkt = _num(row[nums[1]]) if len(nums) > 1 else None
+            qty = _num(row[nums[2]]) if len(nums) > 2 else None
             holding.append({"asset_type": hold_type, "symbol": row[1][:50],
                             "name": row[2][:200], "rank": hold_rank,
-                            "quantity": _num(row[3]) if len(row) > 3 else None,
-                            "mkt_value": mkt, "pct_tna": pct})
+                            "quantity": qty, "mkt_value": mkt, "pct_tna": pct})
             continue
         if section == "share" and is_quarter and (
                 row[0].startswith(("期初基金份额", "本期申购",
