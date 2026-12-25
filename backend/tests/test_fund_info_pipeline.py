@@ -371,3 +371,63 @@ def test_skeleton_odku_noop_on_fundid_collision(sk_db):
                                  "WHERE EID_FUND_ID='ZZSKF1'")).mappings().all()
     assert len(rows) == 1
     assert rows[0]["FUND_CODE"] == SK_C1 and rows[0]["INFO_STATUS"] == "SKELETON"
+
+
+# ============================== 4) 增量窗口候选集(dev 库哨兵) ==============================
+
+BC1, BC2 = "ZZSK91", "ZZSK92"          # 候选哨兵基金码(91=仅旧公告, 92=近期有公告)
+B_UD1, B_UD2 = 999901, 999902          # 哨兵公告 UPLOAD_INFO_DETAIL_ID
+BATCH_DOM = "fund_detail"
+
+
+def _wipe_bc(engine):
+    with engine.begin() as c:
+        c.execute(sa.text("DELETE FROM eid_bulletin WHERE FUND_CODE IN :cs "
+                          "OR UPLOAD_INFO_DETAIL_ID IN :u")
+                  .bindparams(sa.bindparam("cs", expanding=True),
+                              sa.bindparam("u", expanding=True)),
+                  {"cs": [BC1, BC2], "u": [B_UD1, B_UD2]})
+        c.execute(sa.text("DELETE FROM eid_fund_info WHERE FUND_CODE IN :cs "
+                          "OR EID_FUND_ID LIKE 'ZZSKBC%'")
+                  .bindparams(sa.bindparam("cs", expanding=True)),
+                  {"cs": [BC1, BC2]})
+
+
+@pytest.fixture
+def bc_db():
+    engine = get_engine()
+    _wipe_bc(engine)
+    yield engine
+    _wipe_bc(engine)
+    with engine.begin() as c:
+        n = c.execute(sa.text("SELECT COUNT(*) FROM eid_bulletin WHERE FUND_CODE IN "
+                              ":cs").bindparams(sa.bindparam("cs", expanding=True)),
+                      {"cs": [BC1, BC2]}).scalar()
+    assert n == 0
+
+
+def test_skeleton_candidates_days_window(bc_db):
+    """【场景】增量窗口候选集: days 设窗 → 仅近期有公告活动的 SKELETON 入选,
+    只有旧公告的骨架被排除; days=None → 全量骨架(旧口径)。
+    【基金: ZZSK91(仅2026-10-01旧公告) / ZZSK92(今日新公告) — 哨兵】"""
+    from funddm.collectors.fund_info import _skeleton_candidates
+    eng = bc_db
+    today = dt.date.today()
+    with eng.begin() as c:
+        c.execute(sa.text("INSERT INTO eid_fund_info (EID_FUND_ID, FUND_CODE, INFO_STATUS) "
+                          "VALUES ('ZZSKBC91', :code1, 'SKELETON'), "
+                          "('ZZSKBC92', :code2, 'SKELETON')"),
+                  {"code1": BC1, "code2": BC2})
+        c.execute(sa.text("INSERT INTO eid_bulletin (UPLOAD_INFO_DETAIL_ID, REPORT_CODE, "
+                          "REPORT_NAME, FUND_CODE, UPLOAD_DATE) VALUES "
+                          "(999901, 'FA010070', '哨兵旧概要', :code1, '2026-10-01'), "
+                          "(999902, 'FA010070', '哨兵新概要', :code2, :today)"),
+                  {"code1": BC1, "code2": BC2, "today": today.isoformat()})
+    got = {r["code"] for r in _skeleton_candidates(eng, limit=500, since=BC_AND(today, 10))}
+    assert BC2 in got and BC1 not in got                   # 只近10天有公告活动的
+    got_all = {r["code"] for r in _skeleton_candidates(eng, limit=500, since=None)}
+    assert {BC1, BC2} <= got_all                           # None=旧口径全量骨架
+
+
+def BC_AND(today, n):
+    return (today - dt.timedelta(days=n)).isoformat()

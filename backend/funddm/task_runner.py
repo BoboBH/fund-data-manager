@@ -51,8 +51,10 @@ TASK_REGISTRY: dict[str, dict] = {
         "desc": "公告日链(全类型码增量索引)",
     },
     "fund_info_backfill": {
-        "argv": ["{python}", "-m", "funddm.cli", "fund-info-backfill", "--limit", "{limit}"],
-        "desc": "基金详情页补齐(SKELETON→FULL)",
+        "argv": ["{python}", "-m", "funddm.cli", "fund-info-backfill",
+                 "--limit", "{limit}", "--days", "{days}"],
+        "desc": "基金详情页补齐(SKELETON→FULL; days=增量窗口天数如 10(仅近N天有公告活动"
+                "的骨架基金), 0/空=全量骨架; limit 如 200)",
     },
     "shareclass_refresh": {
         "argv": ["{python}", "-m", "funddm.cli", "shareclass-refresh"],

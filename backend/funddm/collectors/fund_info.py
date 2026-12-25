@@ -34,18 +34,35 @@ from funddm.raw_store import RawStore
 log = logging.getLogger("funddm.fund_info")
 
 
-def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200) -> dict:
+def _skeleton_candidates(engine, limit: int, since: str | None) -> list[dict]:
+    """SKELETON 候选集: since=None → 全量骨架(旧口径); 设窗(如近10天) → 仅
+    有近期公告活动的骨架基金(增量口径, 用户 2026-12-25 指定: 不全量 backfill,
+    只做最近10天出来的)。"""
+    base = ("SELECT f.EID_FUND_ID fid, f.FUND_CODE code FROM eid_fund_info f "
+            "WHERE f.INFO_STATUS='SKELETON'")
+    if since is None:
+        sql, params = base + " ORDER BY f.ID LIMIT :l", {"l": limit}
+    else:
+        sql = (base + " AND EXISTS (SELECT 1 FROM eid_bulletin b "
+                      "WHERE b.FUND_CODE=f.FUND_CODE AND b.UPLOAD_DATE >= :since) "
+                      "ORDER BY f.ID LIMIT :l")
+        params = {"l": limit, "since": since}
+    with engine.begin() as c:
+        return c.execute(sa.text(sql), params).mappings().all()
+
+
+def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200,
+                      days: int | None = None) -> dict:
     """骨架基金 → 详情页抓取/落盘/登记 → 解析补齐 INFO_STATUS=FULL(全称或成立日命中)。
+    days=None 全量骨架(旧口径); days=N 增量: 仅近 N 天有公告活动的骨架基金。
     非 200/异常行跳过不推进(台账留痕)。返回 stats dict:
     {"status": DONE|FAILED, "done": 补齐数, "error": 摘要} — 中途异常批次
     FAILED 时 CLI 据此退出码非 0, 不再以 done 计数掩盖。"""
     if is_backed_off(engine, "fund_detail", ENDPOINTS["fund_detail"]):  # 批次级退避让路
         return {"status": "SKIPPED_BACKOFF", "done": 0, "error": None}
     store = RawStore(data_root)
-    with engine.begin() as c:
-        rows = c.execute(sa.text("SELECT EID_FUND_ID fid, FUND_CODE code FROM eid_fund_info "
-                                 "WHERE INFO_STATUS='SKELETON' ORDER BY ID LIMIT :l"),
-                         {"l": limit}).mappings().all()
+    since = (dt.date.today() - dt.timedelta(days=days)).isoformat() if days else None
+    rows = _skeleton_candidates(engine, limit, since)
     if not rows:
         return {"status": "DONE", "done": 0, "error": None}
     with engine.begin() as c:

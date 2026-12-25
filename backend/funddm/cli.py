@@ -71,6 +71,8 @@ def main():
                          "limit 截断下每只基金的最新状态先入库")
     p5 = sub.add_parser("xbrl-backlog"); p5.add_argument("--limit", type=int, default=200)
     p6 = sub.add_parser("fund-info-backfill"); p6.add_argument("--limit", type=int, default=200)
+    p6.add_argument("--days", type=int, default=None,
+                    help="增量窗口天数(仅近 N 天有公告活动的骨架基金); 缺省 None=全量骨架")
     p7 = sub.add_parser("events-parse"); p7.add_argument("--lookback", type=int, default=3)
     p8 = sub.add_parser("weekly-dict")
     p9 = sub.add_parser("shareclass-refresh",
@@ -257,7 +259,8 @@ def main():
         stats = xbrl_backlog(engine, client, s.data_root, s, limit=args.limit)
     elif args.cmd == "fund-info-backfill":
         from funddm.collectors.fund_info import fund_info_backlog
-        stats = fund_info_backlog(engine, client, s.data_root, s, limit=args.limit)
+        stats = fund_info_backlog(engine, client, s.data_root, s, limit=args.limit,
+                                  days=args.days)
     elif args.cmd == "events-parse":
         from funddm.collectors.events import parse_recent_events
         stats = parse_recent_events(engine, client, lookback_days=args.lookback, data_root=s.data_root)
