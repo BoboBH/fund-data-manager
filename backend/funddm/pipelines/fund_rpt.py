@@ -44,17 +44,28 @@ INS_STATEMENT = sa.text(
 INS_METRIC = sa.text(
     "INSERT INTO eid_fund_rpt_metric (STATEMENT_ID, CLASS_CODE, FUND_CODE, "
     "PROFIT_REALIZED, PROFIT_PERIOD, AVG_PROFIT_PER_SHARE, TNA_CLASS, NAV_END, "
-    "SHARES_BEGIN, SHARES_END, PURCH_SHARES, REDEM_SHARES) VALUES (:STATEMENT_ID, "
+    "SHARES_BEGIN, SHARES_END, PURCH_SHARES, REDEM_SHARES, "
+    "HOLDER_COUNT, INST_PCT, RETAIL_PCT, TA, TNA, "
+    "MAT_MAX, MAT_MIN, MAT_END, SMD_MAX, SMD_MIN, SMD_END, "
+    "DEV_HIGH, DEV_LOW, DEV_AVG, DEV_GT05_COUNT) VALUES (:STATEMENT_ID, "
     ":CLASS_CODE, :FUND_CODE, :PROFIT_REALIZED, :PROFIT_PERIOD, "
     ":AVG_PROFIT_PER_SHARE, :TNA_CLASS, :NAV_END, :SHARES_BEGIN, :SHARES_END, "
-    ":PURCH_SHARES, :REDEM_SHARES) "
+    ":PURCH_SHARES, :REDEM_SHARES, :HOLDER_COUNT, :INST_PCT, :RETAIL_PCT, "
+    ":TA, :TNA, :MAT_MAX, :MAT_MIN, :MAT_END, :SMD_MAX, :SMD_MIN, :SMD_END, "
+    ":DEV_HIGH, :DEV_LOW, :DEV_AVG, :DEV_GT05_COUNT) "
     "ON DUPLICATE KEY UPDATE FUND_CODE=VALUES(FUND_CODE), "
     "PROFIT_REALIZED=VALUES(PROFIT_REALIZED), "
     "PROFIT_PERIOD=VALUES(PROFIT_PERIOD), "
     "AVG_PROFIT_PER_SHARE=VALUES(AVG_PROFIT_PER_SHARE), TNA_CLASS=VALUES(TNA_CLASS), "
     "NAV_END=VALUES(NAV_END), SHARES_BEGIN=VALUES(SHARES_BEGIN), "
     "SHARES_END=VALUES(SHARES_END), PURCH_SHARES=VALUES(PURCH_SHARES), "
-    "REDEM_SHARES=VALUES(REDEM_SHARES)")
+    "REDEM_SHARES=VALUES(REDEM_SHARES), "
+    "HOLDER_COUNT=VALUES(HOLDER_COUNT), INST_PCT=VALUES(INST_PCT), "
+    "RETAIL_PCT=VALUES(RETAIL_PCT), TA=VALUES(TA), TNA=VALUES(TNA), "
+    "MAT_MAX=VALUES(MAT_MAX), MAT_MIN=VALUES(MAT_MIN), MAT_END=VALUES(MAT_END), "
+    "SMD_MAX=VALUES(SMD_MAX), SMD_MIN=VALUES(SMD_MIN), SMD_END=VALUES(SMD_END), "
+    "DEV_HIGH=VALUES(DEV_HIGH), DEV_LOW=VALUES(DEV_LOW), DEV_AVG=VALUES(DEV_AVG), "
+    "DEV_GT05_COUNT=VALUES(DEV_GT05_COUNT)")
 INS_HOLDING = sa.text(
     "INSERT INTO eid_fund_rpt_holding (STATEMENT_ID, ASSET_TYPE, SYMBOL, NAME, "
     "`RANK`, QUANTITY, MKT_VALUE, PCT_TNA) VALUES (:STATEMENT_ID, :ASSET_TYPE, "
@@ -314,6 +325,16 @@ class EidFundRptPipeline(DocumentPipeline):
                         "SHARES_END": m.get("shares_end"),
                         "PURCH_SHARES": m.get("shares_purch"),
                         "REDEM_SHARES": m.get("shares_redem"),
+                        "HOLDER_COUNT": m.get("holder_count"),
+                        "INST_PCT": m.get("inst_pct"),
+                        "RETAIL_PCT": m.get("retail_pct"),
+                        "TA": m.get("ta"), "TNA": m.get("tna"),
+                        "MAT_MAX": m.get("mat_max"), "MAT_MIN": m.get("mat_min"),
+                        "MAT_END": m.get("mat_end"), "SMD_MAX": m.get("smd_max"),
+                        "SMD_MIN": m.get("smd_min"), "SMD_END": m.get("smd_end"),
+                        "DEV_HIGH": m.get("dev_high"), "DEV_LOW": m.get("dev_low"),
+                        "DEV_AVG": m.get("dev_avg"),
+                        "DEV_GT05_COUNT": m.get("dev_gt05_count"),
                         "ASSET_TYPE": m.get("asset_type"), "SYMBOL": m.get("symbol"),
                         "NAME": m.get("name"), "RANK": m.get("rank"),
                         "QUANTITY": m.get("quantity"), "MKT_VALUE": m.get("mkt_value"),

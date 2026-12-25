@@ -200,6 +200,8 @@ def parse_instance(html: str) -> dict | None:
     hk = False
     sub_names: list[str] = []   # 产品概况"下属N级基金的基金简称"行
     sub_codes: list[str] = []   # "下属N级基金的交易代码"行(与简称列位对齐)
+    mat_kind = None             # 货基期限表变体: 'mat'=剩余期限 / 'smd'=剩余存续期
+    fund_level: dict = {}       # 主基金级字段(持有人结构/货基特色/TA/TNA) → '' 行
 
     def _mkcol(row: list[str]) -> list[tuple[int, str]]:
         """表头行 → [(列序, 类别标签)]: 跳过首列(项目名), 剔除日期区间与(元)。"""
@@ -250,6 +252,51 @@ def parse_instance(html: str) -> dict | None:
             continue
         if "占基金总资产" in joined and "序号" in joined:
             section = "asset"
+            continue
+        # 年报/中报持有人结构表: [份额级别|户数|户均|机构份额|机构占比|个人份额|个人占比]
+        # 只取合计行=主基金级(000032 FY 实证 7 列; 级别行不入表——份额类别细分暂不建模)
+        if len(row) <= 2 and "持有人户数及持有人结构" in joined:
+            section = "holder"
+            continue
+        if section == "holder" and row[0] == "合计" and len(row) >= 7:
+            fund_level["holder_count"] = _num(row[1])
+            fund_level["inst_pct"] = _pct(_num(row[4]))
+            fund_level["retail_pct"] = _pct(_num(row[6]))
+            section = None
+            continue
+        # 货基特色: 平均剩余期限/存续期基本情况表(2格键值行, 288101 实证)与
+        # 影子定价偏离度表(2格键值行) → 主基金级字段
+        if len(row) <= 2 and "平均剩余期限基本情况" in joined:
+            section, mat_kind = "mat", "mat"
+            continue
+        if len(row) <= 2 and "平均剩余存续期" in joined and "基本情况" in joined:
+            section, mat_kind = "mat", "smd"
+            continue
+        if section == "mat" and len(row) == 2 and mat_kind in ("mat", "smd"):
+            pre = "smd" if mat_kind == "smd" else "mat"
+            txt, v = row[0], _num(row[1])
+            if v is not None:
+                if "报告期末" in txt:
+                    fund_level[f"{pre}_end"] = v
+                elif "最高值" in txt:
+                    fund_level[f"{pre}_max"] = v
+                elif "最低值" in txt:
+                    fund_level[f"{pre}_min"] = v
+            continue
+        if len(row) <= 2 and "影子定价" in joined and "偏离" in joined:
+            section = "dev"
+            continue
+        if section == "dev" and len(row) == 2:
+            txt = row[0]
+            if "偏离度的最高值" in txt:
+                fund_level["dev_high"] = _num(row[1])
+            elif "偏离度的最低值" in txt:
+                fund_level["dev_low"] = _num(row[1])
+            elif "简单平均值" in txt:
+                fund_level["dev_avg"] = _num(row[1])
+            elif "0.5" in txt and "次数" in txt:
+                mm = re.search(r"(\d+)\s*次", row[1])
+                fund_level["dev_gt05_count"] = int(mm.group(1)) if mm else None
             continue
         if "行业类别" in joined:
             section, hk = "industry", "港股通" in joined
@@ -316,6 +363,8 @@ def parse_instance(html: str) -> dict | None:
                 continue
         if section == "asset" and head.isdigit() and len(row) >= 3 \
                 and "其中" not in joined:
+            if row[1] == "合计":
+                fund_level["ta"] = _num(row[2])           # 资产总值合计 → metric.TA
             alloc.append({"asset_class": "1", "item_name": row[1][:100],
                           "amount": _num(row[2]),
                           "pct_asset": _pct(_num(row[3]) if len(row) > 3 else None),
@@ -407,6 +456,16 @@ def parse_instance(html: str) -> dict | None:
                              "nav_ret": nums[0], "nav_std": nums[1],
                              "bench_ret": nums[2], "bench_std": nums[3]})
             continue
+
+    # ---- 主基金级字段合入 '' 行: 持有人结构/货基特色(MAT/SMD/DEV)/TA/TNA;
+    # TNA=各类份额期末资产净值合计; 多类基金原无 '' 行, 此处专建(schema 预留
+    # CLASS_CODE=''=主基金级合计/年报主基金字段) ----
+    tnas = [m["tna_class"] for m in metric.values() if m.get("tna_class") is not None]
+    if tnas:
+        fund_level["tna"] = sum(tnas)
+    if fund_level:
+        m0 = metric.setdefault("", {"class_code": ""})
+        m0.update({k: v for k, v in fund_level.items() if v is not None})
 
     # ---- 份额类别→交易代码映射: "下属N级基金"简称/代码成对行按列位对齐,
     # 类别键=完整简称+类别后缀(中/年报 metric 类别为后缀'A'/'C') ----

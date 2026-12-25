@@ -144,7 +144,8 @@ class TestFinMetric:
         """【场景】季报多类 fin 表 [项目|主基金|A|C] → 类别=全名, 两类各自一行。
         【基金:166025 Q2】"""
         m = {x["class_code"]: x for x in load("fr_166025_q2.html")["metric"]}
-        assert set(m) == {"中欧远见两年定期开放混合A", "中欧远见两年定期开放混合C"}
+        assert set(m) == {"", "中欧远见两年定期开放混合A",
+                          "中欧远见两年定期开放混合C"}   # '' = 主基金级(TA/TNA)
         assert str(m["中欧远见两年定期开放混合A"]["profit_period"]) == "-49350021.01"
         assert str(m["中欧远见两年定期开放混合C"]["profit_period"]) == "-3948249.23"
         assert str(m["中欧远见两年定期开放混合A"]["tna_class"]) == "923395388.54"
@@ -166,7 +167,7 @@ class TestFinMetric:
         """【场景】中报类别标题式 [基金名|基金名A|基金名C] 数据列序=格序+1,
         期间块+期末块同列映射。【基金:166025 HY】"""
         m = {x["class_code"]: x for x in load("fr_166025_hy.html")["metric"]}
-        assert set(m) == {"A", "C"}
+        assert set(m) == {"", "A", "C"}                             # ''=主基金级
         assert str(m["A"]["profit_period"]) == "-92046004.21"      # 期间数据
         assert str(m["A"]["tna_class"]) == "923395388.54"          # 期末数据同列映射
         assert str(m["C"]["nav_end"]) == "0.6391"
@@ -175,7 +176,7 @@ class TestFinMetric:
         """【场景】年报年份组×类别(2025/2024/2023) 只取首组=period_end 年,
         往年组不入(防串期)。【基金:166025 FY / 110022 FY】"""
         m = {x["class_code"]: x for x in load("fr_166025_fy.html")["metric"]}
-        assert set(m) == {"A", "C"}                                 # 只 2025 组
+        assert set(m) == {"", "A", "C"}                    # 只 2025 组 + 主基金级''
         assert str(m["A"]["profit_realized"]) == "-72809167.85"
         assert str(m["C"]["profit_realized"]) == "-6131846.73"
         assert str(m["A"]["tna_class"]) == "1015441392.75"
@@ -186,17 +187,19 @@ class TestFinMetric:
     def test_note_lines_no_phantom(self):
         """【场景】指标表注释长行(注：…指基金…)不产幽灵行(曾致 HY/FY 全 NULL 行)。
         【基金:110022 FY / 288101 HY / 486001 FY】"""
+        fund_keys = ("holder_count", "inst_pct", "ta", "tna", "mat_end", "dev_high")
         for f in ("fr_110022_fy.html", "fr_288101_hy.html", "fr_486001_fy.html"):
             for x in load(f)["metric"]:
                 vals = [x.get(k) for k in ("profit_realized", "profit_period",
-                                           "tna_class", "nav_end")]
+                                           "tna_class", "nav_end")] \
+                    + [x.get(k) for k in fund_keys if x["class_code"] == ""]
                 assert any(v is not None for v in vals), f"{f} 存在全空幽灵行"
 
     def test_moneyfund_nav_return_title(self):
         """【场景】货基标题「基金份额净值收益率及其与…比较」页面指标正常解析
         (标题词不同但 fin 版式同中报类别标题式)。【基金:288101 HY】"""
         m = {x["class_code"]: x for x in load("fr_288101_hy.html")["metric"]}
-        assert set(m) == {"A", "B"}
+        assert set(m) == {"", "A", "B"}                    # ''=主基金级
         assert str(m["A"]["profit_period"]) == "15201041.79"
         assert str(m["B"]["tna_class"]) == "49032891849.70"
 
@@ -458,3 +461,56 @@ class TestGlobalGuards:
                 cc = m["class_code"]
                 if cc:                                              # '' 基金级回退本码
                     assert cc in cfc, f"{p.name} 类别 '{cc}' 无交易代码映射"
+
+
+# ============================================================================
+# 主基金级字段(大范围规则更新 2026-12-25): 持有人结构/货基特色/TA/TNA → '' 行
+# ============================================================================
+
+class TestFundLevelFields:
+    def test_holder_structure_annual(self):
+        """【场景】年报「期末基金份额持有人户数及持有人结构」表 [份额级别|户数|
+        户均|机构份额|机构占比|个人份额|个人占比], 取合计行=主基金级 → '' 行。
+        【基金: 000032 FY】"""
+        r = load("fr_000032_fy.html")
+        m0 = next(m for m in r["metric"] if m["class_code"] == "")
+        assert str(m0["holder_count"]) == "1168245"           # 合计户数
+        assert str(m0["inst_pct"]) == "47.87"
+        assert str(m0["retail_pct"]) == "52.13"
+
+    def test_holder_multiclass_creates_zero_row(self):
+        """【场景】多类基金原无 '' 行 → 主基金级字段专建 '' 行(不与 A/C 冲突)。
+        【基金: 166025 FY / 288101 HY】"""
+        for f, n_metric in (("fr_166025_fy.html", 3), ("fr_288101_hy.html", 3)):
+            r = load(f)
+            assert len(r["metric"]) == n_metric               # A/C(+B) + '' 行
+            assert any(m["class_code"] == "" for m in r["metric"])
+
+    def test_moneyfund_mat_dev(self):
+        """【场景】货基「投资组合平均剩余期限基本情况」与影子定价偏离度表
+        (2格键值行) → MAT/SMD/DEV 主基金级字段。【基金: 288101 HY】"""
+        m0 = next(m for m in load("fr_288101_hy.html")["metric"] if m["class_code"] == "")
+        assert str(m0["mat_end"]) == "88"                     # 报告期末剩余期限
+        assert str(m0["mat_max"]) == "88" and str(m0["mat_min"]) == "46"
+        assert str(m0["dev_high"]) == "0.02"
+        assert str(m0["dev_low"]) == "0.00"
+        assert str(m0["dev_avg"]) == "0.01"
+        assert m0["dev_gt05_count"] == 0                      # 0.5%以上次数
+
+    def test_ta_from_asset_total_and_tna_sum(self):
+        """【场景】大类资产表合计行 → metric.TA; TNA=各类期末资产净值合计。
+        【基金: 000032 FY(三类) / 110022 Q2(单类季报)】"""
+        m0 = next(m for m in load("fr_000032_fy.html")["metric"] if m["class_code"] == "")
+        assert str(m0["ta"]) == "17013435395.88"
+        assert str(m0["tna"]) == "12186781409.56"             # A+C+D 之和
+        q = next(m for m in load("fr_110022_q2.html")["metric"] if m["class_code"] == "")
+        assert str(q["ta"]) == "9828013596.75"
+        assert str(q["tna"]) == "9705960892.17"               # 单类=tna_class
+
+    def test_quarter_pages_no_holder_mat_dev(self):
+        """【场景】季报无持有人结构/货基特色表 → 不误产(仅 TA/TNA 可有)。
+        【基金: 512690 Q3 / 028272 Q3】"""
+        for f in ("fr_512690_q3.html", "fr_028272_q3.html"):
+            m0 = next(m for m in load(f)["metric"] if m["class_code"] == "")
+            for k in ("holder_count", "inst_pct", "mat_end", "dev_high"):
+                assert k not in m0, f"{f} 季报误产 {k}"

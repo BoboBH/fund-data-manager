@@ -294,8 +294,9 @@ def test_parse_instance_q3_sample(tmp_path):
     st = r["statement"]
     assert st["rpt_type"] == "Q3" and st["period_end"] == "2026-09-30"
     assert "2026年第3季度报告" in st["title"]
-    # metric: A/C 两类别 × 五项财务指标
-    assert len(r["metric"]) == 2
+    # metric: A/C 两类别 × 五项财务指标 + '' 主基金级行(TA/TNA, 2026-12-25 扩展)
+    assert len(r["metric"]) == 3
+    assert any(m["class_code"] == "" for m in r["metric"])
     a = next(m for m in r["metric"] if m["class_code"].endswith("A"))
     assert a["profit_realized"] == Decimal("14953.18")
     assert a["profit_period"] == Decimal("14615.87")
