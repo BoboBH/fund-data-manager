@@ -66,6 +66,10 @@ TASK_REGISTRY: dict[str, dict] = {
         "argv": ["{python}", "-m", "funddm.cli", "gaiyao-pipeline", "--days", "{days}"],
         "desc": "市场全量概要解析(FA010070/80 概要更新公告; 台账防重复; days 如 10)",
     },
+    "dividend_pipeline": {
+        "argv": ["{python}", "-m", "funddm.cli", "dividend-pipeline", "--days", "{days}"],
+        "desc": "分红公告pipeline(FC130050/60, PDF/XBRL→eid_event_dividend 按公告先删后插; 台账防重复; days 如 10)",
+    },
     "fund_rpt_parse": {
         "argv": ["{python}", "-m", "funddm.cli", "fund-rpt-parse", "--start",
                  "{start}", "--end", "{end}"],

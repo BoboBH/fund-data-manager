@@ -133,6 +133,10 @@ CHAINS: list[dict] = [
     {"name": "gaiyao_1000",
      "cron": {"hour": 10, "minute": 0},
      "jobs": [{"task": "gaiyao_pipeline", "params": {"days": 10}}]},
+    {"name": "dividend_1115",
+     "cron": {"hour": "11,15", "minute": 0},  # 一天两次: EID分红公告增量(FC130050/60;
+     # 公告由 bulletin 07:00/19:00 入库, 11:00/15:00 解析兜住当日与隔夜积压)
+     "jobs": [{"task": "dividend_pipeline", "params": {"days": 10}}]},
     {"name": "subs_1200",
      "cron": {"hour": 12, "minute": 0},
      "jobs": [{"task": "subs_pipeline", "params": {"days": 10}}]},

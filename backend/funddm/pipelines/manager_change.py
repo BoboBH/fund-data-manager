@@ -119,6 +119,14 @@ class ManagerChangePipeline(DocumentPipeline):
         # 透传上界收口窗口(前向逐月推进窗互斥, 不再结构性漏早月行)。
         return self._scan_bulletins([REPORT_CODE], start_date, end_date)
 
+    def skip_doc(self, row: dict) -> str | None:
+        """公司级公告(如"聘任基金经理助理"1108163/1108165 等, FUND_CODE 空):
+        事件表 FUND_CODE NOT NULL 永不可落地 → 预检跳过, 不走 FAILED 每日重试
+        循环(2026-12-25, 同 subs 模式)。"""
+        if not row.get("FUND_CODE"):
+            return f"公司级公告无FUND_CODE {row['REPORT_NAME'][:60]}"
+        return None
+
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
         return {"start": start_date, "limit": limit}
 
