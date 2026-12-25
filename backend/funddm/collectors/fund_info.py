@@ -86,11 +86,20 @@ def fund_info_backlog(engine, client, data_root: str, settings, limit: int = 200
                 with engine.begin() as c:
                     _register(c, batch["BATCH_ID"], "fund_detail", ENDPOINTS["fund_detail"],
                               params, url, res, stored, dt.date.today())
+                    # 只补不洗: 详情页缺字段(NULL)不冲掉概要已落值(563130 实证:
+                    # 募集期详情页无经理, 曾把概要落的经理名冲成 NULL);
+                    # INFO_STATUS 只升不降(FULL 不因详情页缺字段回 SKELETON)
                     c.execute(sa.text(
-                        "UPDATE eid_fund_info SET FULL_NAME=:f, FOUND_DATE=:d, CUSTODIAN_NAME=:c, "
-                        "MANAGER_NAME=:m, FUND_TYPE_NAME=:t, ORGAN_NAME=:o, "
-                        "MGMT_FEE_RATE=:mf, CUSTODY_FEE_RATE=:cf, "
-                        "INFO_STATUS=:s WHERE EID_FUND_ID=:fid"),
+                        "UPDATE eid_fund_info SET FULL_NAME=COALESCE(:f, FULL_NAME), "
+                        "FOUND_DATE=COALESCE(:d, FOUND_DATE), "
+                        "CUSTODIAN_NAME=COALESCE(:c, CUSTODIAN_NAME), "
+                        "MANAGER_NAME=COALESCE(:m, MANAGER_NAME), "
+                        "FUND_TYPE_NAME=COALESCE(:t, FUND_TYPE_NAME), "
+                        "ORGAN_NAME=COALESCE(:o, ORGAN_NAME), "
+                        "MGMT_FEE_RATE=COALESCE(:mf, MGMT_FEE_RATE), "
+                        "CUSTODY_FEE_RATE=COALESCE(:cf, CUSTODY_FEE_RATE), "
+                        "INFO_STATUS=IF(INFO_STATUS='FULL', 'FULL', :s) "
+                        "WHERE EID_FUND_ID=:fid"),
                         {"f": fields["FULL_NAME"], "d": fields["FOUND_DATE"],
                          "c": fields["CUSTODIAN_NAME"], "m": fields["MANAGER_NAME"],
                          "t": fields["FUND_TYPE_NAME"], "o": fields["ORGAN_NAME"],

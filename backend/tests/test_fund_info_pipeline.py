@@ -386,11 +386,11 @@ def _wipe_bc(engine):
                           "OR UPLOAD_INFO_DETAIL_ID IN :u")
                   .bindparams(sa.bindparam("cs", expanding=True),
                               sa.bindparam("u", expanding=True)),
-                  {"cs": [BC1, BC2], "u": [B_UD1, B_UD2]})
+                  {"cs": [BC1, BC2, BC3], "u": [B_UD1, B_UD2, B_UD3]})
         c.execute(sa.text("DELETE FROM eid_fund_info WHERE FUND_CODE IN :cs "
                           "OR EID_FUND_ID LIKE 'ZZSKBC%'")
                   .bindparams(sa.bindparam("cs", expanding=True)),
-                  {"cs": [BC1, BC2]})
+                  {"cs": [BC1, BC2, BC3]})
 
 
 @pytest.fixture
@@ -431,3 +431,64 @@ def test_skeleton_candidates_days_window(bc_db):
 
 def BC_AND(today, n):
     return (today - dt.timedelta(days=n)).isoformat()
+
+
+# ============================== 5) 详情页回填只补不洗(dev 库哨兵+responses) ==============================
+
+BC3 = "ZZSK93"                          # 只补不洗哨兵基金码
+B_UD3 = 999903
+DET_URL_SUFFIX = "/fund/disclose/fund_detail.do"
+
+
+def test_backfill_coalesce_no_wipe(bc_db, tmp_path, monkeypatch):
+    """【场景】详情页回填对已有字段只补不洗: 概要已落 经理=王剑 的 SKELETON 基金,
+    详情页无经理字段 → 回填后 MANAGER_NAME 不得被冲成 NULL(563130 实证回归);
+    全称/状态正常补齐 FULL。【基金: ZZSK93 — 哨兵】"""
+    import responses as rps
+    from funddm.collectors.fund_info import fund_info_backlog
+    from funddm.config import get_settings
+    s = get_settings()
+    eng = bc_db
+    today = dt.date.today()
+    with eng.begin() as c:
+        c.execute(sa.text("INSERT INTO eid_fund_info (EID_FUND_ID, FUND_CODE, INFO_STATUS, "
+                          "MANAGER_NAME) VALUES ('ZZSKBC93', :code, 'SKELETON', '王剑')"),
+                  {"code": BC3})
+        c.execute(sa.text("INSERT INTO eid_bulletin (UPLOAD_INFO_DETAIL_ID, REPORT_CODE, "
+                          "REPORT_NAME, FUND_CODE, UPLOAD_DATE) VALUES "
+                          "(999903, 'FA010070', '哨兵概要', :code, :today)"),
+                  {"code": BC3, "today": today.isoformat()})
+    detail_html = ("<html><tr><td>基金全称</td><td>哨兵测试基金有限公司</td></tr>"
+                   "<tr><td>基金成立日期</td><td>2026-12-24</td></tr>"
+                   "<tr><td>基金类型</td><td>股票型</td></tr></html>")
+
+    class S2:
+        base_url = "https://eid.csrc.gov.cn"
+        request_timeout = 5
+        min_interval = 0.0
+        max_interval = 0.0
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, path, params=None):
+            self.calls.append(path)
+            body = detail_html.encode("utf-8")
+            from funddm.eid.client import FetchResult
+            return FetchResult(status_code=200, content=body, content_type="text/html",
+                               url=s.base_url + path)
+
+    fc = FakeClient()
+    monkeypatch.setattr("funddm.collectors.fund_info.is_backed_off",
+                        lambda *a, **k: False)
+    stats = fund_info_backlog(eng, fc, str(tmp_path), S2, limit=50, days=10)
+    assert stats["status"] == "DONE"
+    with eng.begin() as c:
+        row = c.execute(sa.text("SELECT INFO_STATUS, FULL_NAME, FOUND_DATE, MANAGER_NAME "
+                                "FROM eid_fund_info WHERE FUND_CODE=:code"),
+                        {"code": BC3}).mappings().one()
+    assert row["INFO_STATUS"] == "FULL"             # 全称/成立日命中 → FULL
+    assert "哨兵测试基金" in (row["FULL_NAME"] or "")
+    assert row["FOUND_DATE"] == dt.date(2026, 12, 24)
+    assert row["MANAGER_NAME"] == "王剑"             # 详情页无经理 → 只补不洗不冲掉
