@@ -341,3 +341,64 @@ def test_real_corpus_pdfs(fname, pins):
     assert d["INVESTMENT_SCOPE"] and len(d["INVESTMENT_SCOPE"]) > 100
     assert d["RISK_PROFILE"]
     assert "2/4" not in (d["INVESTMENT_SCOPE"] or "")
+
+
+# ---- 上市交易所解析(2026-12-25, 563130 概要实证) ---------------------------
+
+class TestExchange:
+    """EXCHANGE: 概要「上市交易所」标签 → SSE/SZSE/BSE; 场外无块 → None。"""
+
+    def test_etf_sse(self):
+        """【场景】ETF 概要含上市信息块, 上市日期未披露('-')(563130 概要原文版式:
+        …基金合同生效日 上市交易所 上海证券交易所 上市日期 - 基金类型…)。
+        【基金: 563130】"""
+        text = ("基金管理人财通证券资产管理有限公司基金托管人中国农业银行股份有限"
+                "公司基金合同生效日上市交易所上海证券交易所上市日期-基金类型股票型"
+                "交易币种人民币运作方式普通开放式开放频率每个开放日")
+        d = parse_gaiyao(text)
+        assert d["EXCHANGE"] == "SSE"
+        assert d["OPERATION_MODE"] == "普通开放式"      # 相邻标签解析互不干扰
+        assert d["FUND_TYPE"] == "股票型"
+
+    def test_etf_szse(self):
+        """【场景】深交所上市 ETF。【合成版式】"""
+        text = ("基金合同生效日上市交易所深圳证券交易所上市日期2027-01-08基金类型"
+                "股票型交易币种人民币运作方式交易型开放式开放频率-")
+        d = parse_gaiyao(text)
+        assert d["EXCHANGE"] == "SZSE"
+
+    def test_bse(self):
+        """【场景】北交所上市。【合成版式】"""
+        text = "基金合同生效日上市交易所北京证券交易所上市日期-基金类型混合型交易币种人民币"
+        assert parse_gaiyao(text)["EXCHANGE"] == "BSE"
+
+    def test_offshore_fund_no_block(self):
+        """【场景】场外基金概要无上市信息块 → None(既有真站语料回归)。
+        【基金: 000032 语料 1635650】"""
+        d = parse_gaiyao(FIX.read_text(encoding="utf-8"))
+        assert d["EXCHANGE"] is None
+        assert d["OPERATION_MODE"] == "普通开放式"      # 既有解析不受影响
+
+
+class TestManagerLayoutC:
+    """布局C: 新基金概要经理块标签前置、值后置(563130 实证)。"""
+
+    def test_name_after_security_date_label(self):
+        """【场景】经理块 '基金经理 开始担任本基金基金经理的日期 证券从业日期
+        王剑 2015年11月27日'(紧凑后标签连排, 名+日期在标签串之后) → 经理名=
+        王剑; A/B 版式 证券从业日期 后承日期值不受影响。【基金: 563130】"""
+        text = ("基金管理人财通证券资产管理有限公司基金托管人中国农业银行股份有限"
+                "公司基金合同生效日上市交易所上海证券交易所上市日期-基金类型股票型"
+                "交易币种人民币运作方式普通开放式开放频率每个开放日基金经理"
+                "开始担任本基金基金经理的日期证券从业日期王剑2015年11月27日"
+                "二、基金投资与净值表现投资目标紧密跟踪标的指数。")
+        d = parse_gaiyao(text)
+        assert d["MANAGER_NAME"] == "王剑"
+        assert d["EXCHANGE"] == "SSE"                       # 同页版式共存
+        assert d["OPEN_FREQ"] == "每个开放日"                # 相邻标签不互扰
+
+    def test_layout_ab_unaffected(self):
+        """【场景】布局A/B 的 证券从业日期 后承日期值, 布局C 锚不误捕。【真站语料】"""
+        d = parse_gaiyao(FIX.read_text(encoding="utf-8"))
+        assert d["MANAGER_NAME"] == "纪玲云"                 # 布局A 既有锚仍生效
+        assert d["SECURITY_START_DATE"] == "2009-07-09"

@@ -43,6 +43,8 @@ _KV_PATTERNS = {
     "FUND_TYPE":          r"基金类型(.+?)交易币种",
     "CURRENCY":           r"交易币种(.+?)运作方式",
     "OPERATION_MODE":     r"运作方式(.+?)开放频率",
+    # ETF/LOF 概要的上市信息块(563130 实证: 上市交易所 上海证券交易所/上市日期 -)
+    "EXCHANGE_RAW":       r"上市交易所(.+?)上市日期",
     # 终止符带负向断言: "基金经理"若属"开始担任本基金基金经理的日期"内嵌子串
     # 则越过(布局B), 取到真经理标签前的完整开放频率文本
     "OPEN_FREQ":          r"开放频率(.+?)(?:开始担任|基金经理(?!的日期))",
@@ -63,6 +65,9 @@ _MANAGER_NAME_PATS = (
     r"基金经理([一-龥·]{2,8}?)(?:开始担任|证券从业)",
     r"开始担任本基金基金经理的日期[\d年月日\-]{0,30}?基金经理"
     r"([一-龥·]{2,8}?)(?:证券从业|开始担任)",
+    # 布局C(新基金概要, 563130 实证): 标签前置值后置 —— …证券从业日期<名><日期>
+    # (A/B 版式 证券从业日期 后承日期值, 仅 C 版承人名, 以 (?=\d{4}) 区分)
+    r"证券从业日期([一-龥·]{2,8}?)(?=\d{4}(?:年|\-))",
 )
 # 捕获段含这些碎片 = 锚到了标签文本而非人名 → 拒收(宁缺勿脏)
 _MANAGER_BAD_FRAGS = ("的日期", "基金经理", "证券从业", "担任", "本基金")
@@ -150,6 +155,14 @@ def _kv(compact_text: str) -> dict:
     m = _SECURITY_DATE.search(compact_text)
     out["SECURITY_START_DATE"] = _date_groups(m) if m else None
     out["MANAGER_NAME"] = _manager_name(compact_text)
+    # 上市交易所 → 交易所码(仅场内基金披露; 未披露/值'-' → None)
+    raw = out.pop("EXCHANGE_RAW", None)
+    if raw:
+        mm = re.search(r"(上海|深圳|北京)证券交易所", raw)
+        out["EXCHANGE"] = {"上海": "SSE", "深圳": "SZSE",
+                           "北京": "BSE"}.get(mm.group(1)) if mm else None
+    else:
+        out["EXCHANGE"] = None
     return out
 
 

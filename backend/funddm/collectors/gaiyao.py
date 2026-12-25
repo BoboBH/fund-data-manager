@@ -54,11 +54,23 @@ GAIYAO_CODES = ("FA010070", "FA010080")  # 概要(首发)/概要更新
 _CLASS_LABEL = re.compile(r"[（(]([^（()）]+)[）)]")  # 标题括注=份额类标识
 
 # 概要 → 列宽截断表(eid_fund_info); 段落原文超列宽截断, 全文以 RAW 概要 PDF 为准。
-# 宽度 None = 不截断(日期型)。
+# 宽度 None = 不截断(日期型)。概要披露的家族字段(简称/管理人/托管人/类型)一并
+# 落 fund_info(用户 2026-12-25 指定: 公告涉及的字段都应落地; 费率留在份额类别表
+# ——多类基金费率按类别, fund_info 费率归详情页回填)。
 _FIT_INFO = {"MANAGER_NAME": 256, "OPERATION_MODE": 30, "OPEN_FREQ": 30,
              "CURRENCY": 3, "BENCHMARK": 500, "INVESTMENT_OBJECTIVE": 2000,
              "INVESTMENT_SCOPE": 2000, "INVESTMENT_STRATEGY": 2000,
-             "RISK_PROFILE": 500, "GAIYAO_DATE": None}
+             "RISK_PROFILE": 500, "GAIYAO_DATE": None,
+             "SHORT_NAME": 256, "ORGAN_NAME": 256, "CUSTODIAN_NAME": 256,
+             "FUND_TYPE_NAME": 64}
+
+
+def _fit_doc(doc: dict) -> dict:
+    """解析键 → fund_info 列别名(简称/类型列名与概要键不同), 其余透传。"""
+    d = dict(doc)
+    d["SHORT_NAME"] = d.get("MAIN_NAME")
+    d["FUND_TYPE_NAME"] = d.get("FUND_TYPE")
+    return d
 
 
 def month_slices(start_date: str, end_date: str) -> list[tuple[str, str]]:
@@ -136,8 +148,9 @@ def _upsert_shareclass(conn, doc: dict, fid: str | None,
            "SHARE_SEQ": doc["CLASS_SEQ"],
            "MGMT_FEE_RATE": doc["MGMT_FEE_RATE"],
            "CUSTODY_FEE_RATE": doc["CUSTODY_FEE_RATE"],
-           "SALES_FEE_RATE": doc["SALES_FEE_RATE"]}
-    update_cols = [c for c in ("NAME", "SHARE_SEQ", "MGMT_FEE_RATE",
+           "SALES_FEE_RATE": doc["SALES_FEE_RATE"],
+           "EXCHANGE": doc.get("EXCHANGE")}
+    update_cols = [c for c in ("NAME", "SHARE_SEQ", "MGMT_FEE_RATE", "EXCHANGE",
                                "CUSTODY_FEE_RATE", "SALES_FEE_RATE") if row.get(c) is not None]
     if update_cols:
         insert_rows(conn, t_shareclass, [row], update_cols)
@@ -147,6 +160,7 @@ def _upsert_shareclass(conn, doc: dict, fid: str | None,
 def _upsert_fund_info(conn, fund_code: str, doc: dict, fid: str | None) -> str:
     """家族行更新: 非 None 字段(只补不洗), FOUND_DATE 仅 NULL 时以概要合同生效日
     回填(验证口径, 不覆盖既有成立日)。返回 'updated'|'inserted'|'noop'。"""
+    doc = _fit_doc(doc)
     vals = {k: (v[:n] if n and isinstance(v, str) else v)
             for k, n in _FIT_INFO.items() if (v := doc.get(k)) is not None}
     exists = conn.execute(sa.select(t_fund_info.c.ID).where(

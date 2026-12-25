@@ -50,6 +50,7 @@ def _gaiyao_text(cls: str, code: str, manager: str, cdate: str, sales: bool = Tr
              "下属基金简称", cls, "下属基金代码", code,
              "基金管理人", "ZZGF市场测试基金管理有限公司", "基金托管人",
              "ZZGF市场测试银行股份有限公司", "基金合同生效日", "2015-01-30",
+             "上市交易所", "上海证券交易所", "上市日期", "-",
              "基金类型", "债券型", "交易币种", "人民币",
              "运作方式", "普通开放式", "开放频率", "每个开放日",
              "基金经理", manager, "开始担任本基金", "基金经理的日期 2016-02-01",
@@ -152,7 +153,8 @@ def _wipe(engine):
 
 def _residual(engine) -> int:
     """残留哨兵行数(公告/家族按基金码, 份额按码, 台账按哨兵 TARGET_ID,
-    目录按 RAW_PATH 哨兵前缀, 市场批次按 DOMAIN)。"""
+    目录按 RAW_PATH 哨兵前缀, 市场批次按哨兵 RAW_PATH 关联的 BATCH_ID ——
+    不按 DOMAIN 全域计数: 与真站概要补跑批次共存, 哨兵化治理 2026-12-25)。"""
     with engine.begin() as c:
         return sum(
             c.execute(sa.text(q), {"fc": FC, "pat": "gaiyao_market/99942%"}).scalar()
@@ -160,7 +162,9 @@ def _residual(engine) -> int:
                 "SELECT COUNT(*) FROM eid_bulletin WHERE FUND_CODE=:fc",
                 "SELECT COUNT(*) FROM eid_fund_info WHERE FUND_CODE=:fc",
                 "SELECT COUNT(*) FROM eid_raw_fetch_catalog WHERE RAW_PATH LIKE :pat",
-                "SELECT COUNT(*) FROM eid_crawl_batch WHERE DOMAIN='gaiyao_market'")
+                "SELECT COUNT(*) FROM eid_crawl_batch WHERE DOMAIN='gaiyao_market' "
+                "AND BATCH_ID IN (SELECT BATCH_ID FROM eid_raw_fetch_catalog "
+                "WHERE RAW_PATH LIKE :pat)")
         ) + c.execute(sa.text(
             "SELECT COUNT(*) FROM eid_process_log WHERE PROCESS_TYPE='gaiyao_parse' "
             "AND TARGET_ID IN :ts").bindparams(sa.bindparam("ts", expanding=True)),
@@ -234,6 +238,7 @@ def test_market_flow_ledger_and_rerun(clean_db, tmp_path, monkeypatch):
     assert d["CLASS_CODE"] == "2030-8888"                     # 恒不触碰
     assert d["INCEPTION_DATE"] == dt.date(2018, 5, 20)        # 恒不触碰
     assert d["EID_FUND_ID"] == FID
+    assert d["EXCHANGE"] == "SSE"                             # 上市交易所落地(563130 规则)
     assert (e["NAME"], e["SHARE_SEQ"], e["CLASS_CODE"]) == ("ZZGF市场测试E", "E", "-")
     assert float(e["MGMT_FEE_RATE"]) == 0.50 and float(e["SALES_FEE_RATE"]) == 0.20
     assert (m["NAME"], m["SHARE_SEQ"]) == ("ZZGF市场测试基金", None)  # 主份额无类后缀
@@ -248,6 +253,11 @@ def test_market_flow_ledger_and_rerun(clean_db, tmp_path, monkeypatch):
     assert info["OPERATION_MODE"] == "普通开放式" and info["CURRENCY"] == "人民币"
     assert info["GAIYAO_DATE"] == dt.date(2026, 12, 10)
     assert info["FOUND_DATE"] == dt.date(2015, 1, 30)         # 概要合同生效日建行带入
+    # 家族字段落地(2026-12-25 扩展: 概要披露的字段都应入 fund_info)
+    assert info["SHORT_NAME"] == "ZZGF市场测试基金"
+    assert info["ORGAN_NAME"] == "ZZGF市场测试基金管理有限公司"
+    assert info["CUSTODIAN_NAME"] == "ZZGF市场测试银行股份有限公司"
+    assert info["FUND_TYPE_NAME"] == "债券型"
 
     # 重跑: 台账防重复 —— 公告仍在窗口(announcements=3)但全部 skipped, 零下载零重解析
     stats2 = gaiyao_market_pipeline(engine, fc, store, S, days=7, fund_codes=[FC])
