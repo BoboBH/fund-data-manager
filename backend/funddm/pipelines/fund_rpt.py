@@ -80,7 +80,8 @@ _RPT_TABLES = ("eid_fund_rpt_holding", "eid_fund_rpt_alloc",
 
 
 def _period_start(period_end: str, rpt_type: str) -> str | None:
-    """季末/年末日 → 报告期起始日(Qn=对应日历季首日; HY=上半年首日; FY=上年首日)。"""
+    """季末/年末日 → 报告期起始日(Qn=对应日历季首日; HY/FY=当年首日——
+    年报报告期为当年全年, 曾误写上年首日致 FY PERIOD_START 早一年, 单测抓出)。"""
     try:
         year = int(period_end[:4])
     except ValueError:
@@ -90,7 +91,7 @@ def _period_start(period_end: str, rpt_type: str) -> str | None:
     if rpt_type == "HY":
         return f"{year}-01-01"
     if rpt_type == "FY":
-        return f"{year - 1}-01-01"
+        return f"{year}-01-01"
     return None
 
 
