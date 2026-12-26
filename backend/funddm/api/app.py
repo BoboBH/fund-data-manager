@@ -7,8 +7,8 @@ POST /tasks/{name}/start        启动(body 可选参数: start/end/limit/dates)
 POST /tasks/{name}/stop         终止(进程树)
 GET  /tasks/{name}/logs?tail=N  日志尾部
 
-约束: 全局单飞行(任意任务 running 时 start 一律 409); EID 限流规则由任务
-内部限速器保证。调度器仅 FUND_DM_SCHEDULER=1 时随 startup 常驻(三条串行链,
+约束: 并发池最多 4 个任务进程并存(2026-12-25 用户指定); 同任务互斥 + EM 限流任务
+(em_*)彼此互斥, 违者 start 一律 409; EID 限流规则由任务内部限速器保证。调度器仅 FUND_DM_SCHEDULER=1 时随 startup 常驻(三条串行链,
 见 funddm/scheduler.py)。启动: uvicorn funddm.api.app:app --host 0.0.0.0 --port 8100
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from funddm.db.engine import get_engine
-from funddm.task_runner import (TASK_REGISTRY, running_task, start_task,
+from funddm.task_runner import (TASK_REGISTRY, running_tasks, start_task,
                                 stop_task, tail_log, task_status)
 
 log = logging.getLogger("funddm.api")
@@ -65,7 +65,7 @@ def list_tasks():
         latest.setdefault(r["task_name"], r)
     return {
         "registry": [{"name": n, "desc": v["desc"]} for n, v in TASK_REGISTRY.items()],
-        "running": running_task(engine),
+        "running": running_tasks(engine),
         "recent_runs": runs,
     }
 

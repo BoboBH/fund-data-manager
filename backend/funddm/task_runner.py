@@ -2,9 +2,10 @@
 
 - 注册表 TASK_REGISTRY: 任务名 → {argv 模板, 描述}; 参数占位符 {start}/{end}/
   {limit}/{dates} 由 start_task 的 params 替换(缺失占位符=原样保留错误, 显式报错)。
-- 单实例: 同名任务同时只允许一个 running(t_task_run 查验); **全局单飞行**: 任意
-  时刻只允许一个任务 running(EID 6s 单飞行约束的进程级近似) —— 宿主机手工跑的
-  队列不受本表管辖, 由操作者自律。
+- 单实例: 同名任务同时只允许一个 running(t_task_run 查验)。**并发池**(2026-12-25
+  用户指定): 最多 MAX_CONCURRENT=4 个任务进程并存——调度按表触发, 多进程提高吞吐;
+  同任务互斥 + EM 限流任务(em_*)彼此互斥(EM 站点并发有封禁史)为仅存硬约束。
+  宿主机手工跑的队列不受本表管辖, 由操作者自律(跨命名空间 PID 互不可见)。
 - 状态: t_task_run(见 migration 0014) running → exited/stopped/failed;
   PID 存活检测用 psutil(Windows/Linux 通用); API 进程重启后仍能靠 PID 对账。
 """
@@ -27,6 +28,7 @@ log = logging.getLogger("funddm.task_runner")
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 LOG_DIR = BACKEND_DIR / "logs"
+MAX_CONCURRENT = 4               # 并发池上限(用户 2026-12-25 指定); 同任务/EM 任务仍互斥
 
 TASK_REGISTRY: dict[str, dict] = {
     "manager_change_upgrade": {
@@ -136,24 +138,37 @@ def _sync_running(engine) -> None:
                 log.warning("task %s(pid=%s) 进程消失 → exited(退出码未知)", r["TASK_NAME"], r["PID"])
 
 
-def running_task(engine) -> dict | None:
-    """当前全局唯一 running 任务(无则 None)。"""
+def running_tasks(engine) -> list[dict]:
+    """当前全部 running 任务行(PID 判活对账后)。"""
     _sync_running(engine)
     with engine.connect() as c:
-        r = c.execute(sa.text(
+        rows = c.execute(sa.text(
             "SELECT ID, TASK_NAME, PID, STARTED_AT, LOG_PATH, PARAMS_JSON FROM t_task_run "
-            "WHERE STATUS='running' ORDER BY ID DESC LIMIT 1")).mappings().first()
-    return dict(r) if r else None
+            "WHERE STATUS='running' ORDER BY ID DESC")).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def running_task(engine) -> dict | None:
+    """当前最新 running 任务(无则 None; 兼容旧单数口径, API 已改用复数)。"""
+    rows = running_tasks(engine)
+    return rows[0] if rows else None
 
 
 def start_task(engine, name: str, params: dict | None = None,
                python_exe: str | None = None) -> dict:
-    """启动注册表任务(全局单飞行: 任意 running 存在即拒绝)。返回 {run_id, pid}。"""
+    """启动注册表任务(并发池: 最多 MAX_CONCURRENT 个进程并存; 同任务互斥;
+    EM 限流任务彼此互斥)。返回 {run_id, pid}。"""
     if name not in TASK_REGISTRY:
         raise KeyError(name)
-    busy = running_task(engine)
-    if busy:
-        raise RuntimeError(f"已有任务在运行: {busy['TASK_NAME']}(run {busy['ID']}) —— 单飞行互斥")
+    busy = running_tasks(engine)
+    if any(r["TASK_NAME"] == name for r in busy):
+        raise RuntimeError(f"同名任务已在运行: {name}(run {busy[0]['ID']}) —— 同任务互斥")
+    if name.startswith("em_") and any(r["TASK_NAME"].startswith("em_") for r in busy):
+        raise RuntimeError(f"EM 限流任务彼此互斥: {busy[0]['TASK_NAME']} 运行中 "
+                           f"(EM 站点并发请求有封禁风险)")
+    if len(busy) >= MAX_CONCURRENT:
+        raise RuntimeError(f"并发池已满 {len(busy)}/{MAX_CONCURRENT}: "
+                           f"{[r['TASK_NAME'] for r in busy]} —— 请稍后再试")
     entry = TASK_REGISTRY[name]
     params = dict(params or {})
     fmt = {"python": python_exe or sys.executable, **{k: str(v) for k, v in params.items()}}
