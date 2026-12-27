@@ -273,7 +273,7 @@ class TestHolding:
     def test_a_share_equity_shape(self):
         """【场景】A股股票持仓 [序号|代码|名称|数量|市值|占比]。
         【基金:166025 Q2 / 512690 Q3】"""
-        for f, n in (("fr_166025_q2.html", 10), ("fr_512690_q3.html", 22)):
+        for f, n in (("fr_166025_q2.html", 10), ("fr_512690_q3.html", 15)):
             eq = [x for x in load(f)["holding"] if x["asset_type"] == "股票"]
             assert len(eq) == n
             assert eq[0]["symbol"] == "600519" and "贵州茅台" in eq[0]["name"]
@@ -527,3 +527,17 @@ class TestFundLevelFields:
                  if x["asset_class"] == "1"]
         assert "贵金属投资" not in names and "金融衍生品投资" not in names
         assert "固定收益投资" in names and "合计" in names   # 有值行保留
+
+
+    def test_cumulative_buy_sell_tables_excluded(self):
+        """【场景】年报「累计买入/卖出金额超出2%或前20名股票(债券)」表——表头
+        含'股票名称'/'债券代码'锚词曾被误开为持仓, 金额行污染(110022 FY 股票
+        88行中38行为买入/卖出金额行, 数量全空)。【基金: 110022 FY】"""
+        r = load("fr_110022_fy.html")["holding"]
+        eq = [x for x in r if x["asset_type"] == "股票"]
+        assert len(eq) == 50                                       # 仅所有股票明细表
+        assert all(x["quantity"] is not None for x in eq)          # 全部带数量
+        names = [x["name"] for x in eq]
+        assert len(names) == len(set(names))                       # 无跨表重复
+        assert not any(x["name"] == "泸州老窖"
+                       and x["quantity"] is None for x in eq)      # 买入行特征

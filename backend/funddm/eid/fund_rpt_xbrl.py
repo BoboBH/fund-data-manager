@@ -304,10 +304,19 @@ def parse_instance(html: str) -> dict | None:
         if "债券品种" in joined:
             section = "bondtype"
             continue
-        if "股票名称" in joined and "停牌" not in joined:
+        if "基金代码" in joined and "基金名称" in joined and len(row) <= 10:
+            # FOF/REITs-ETF 基金持仓表 [序号|基金代码|基金名称|运作方式|份额|
+            # 公允|占比(,关联方是/否)] —— 曾靠前置表 stale section 偶然捕获,
+            # 流通受限关节修复后断流 → 显式锚定(005215/028272 实证); asset_type
+            # 沿用'股票'(场内基金份额, schema 二分类内)
             section, hold_type, hold_rank = "holding", "股票", 0
             continue
-        if "债券代码" in joined and "回购到期日" not in joined:
+        if "股票名称" in joined and not any(t in joined for t in
+                ("停牌", "累计买入", "累计卖出", "流通受限")):
+            section, hold_type, hold_rank = "holding", "股票", 0
+            continue
+        if "债券代码" in joined and not any(t in joined for t in
+                ("回购到期日", "累计买入", "累计卖出", "流通受限")):
             section, hold_type, hold_rank = "holding", "债券", 0
             continue
         if "公司名称" in joined and "（中文）" in joined:
@@ -456,6 +465,18 @@ def parse_instance(html: str) -> dict | None:
                              "nav_ret": nums[0], "nav_std": nums[1],
                              "bench_ret": nums[2], "bench_std": nums[3]})
             continue
+
+    # ---- holding 完全同值行去重: 同一标的在两张披露表(如前十名/受限说明)中
+    # 逐字相同 → 只留首现(028272 REITs 双表同值双行实证) ----
+    _seen: set = set()
+    _dedup = []
+    for x in holding:
+        key = (x["asset_type"], x["symbol"], x["name"], str(x["quantity"]),
+               str(x["mkt_value"]), str(x["pct_tna"]))
+        if key not in _seen:
+            _seen.add(key)
+            _dedup.append(x)
+    holding = _dedup
 
     # ---- alloc 双空行剔除: amount 与 pct_tna 皆空 = 披露'-'的未持有项
     # (贵金属投资/衍生品/无值行业行等), 无分析价值(用户 2026-12-27 指定) ----

@@ -482,6 +482,10 @@ def test_backfill_coalesce_no_wipe(bc_db, tmp_path, monkeypatch):
     fc = FakeClient()
     monkeypatch.setattr("funddm.collectors.fund_info.is_backed_off",
                         lambda *a, **k: False)
+    # 候选集隔离: 只指向哨兵基金 —— 严禁让测试的 days 窗口扫到真站 SKELETON
+    # (2026-12-27 教训: 无限定跑真库, FakeClient 假详情污染 50 只真实新基金)
+    monkeypatch.setattr("funddm.collectors.fund_info._skeleton_candidates",
+                        lambda engine, limit, since: [{"fid": "ZZSKBC93", "code": BC3}])
     stats = fund_info_backlog(eng, fc, str(tmp_path), S2, limit=50, days=10)
     assert stats["status"] == "DONE"
     with eng.begin() as c:
