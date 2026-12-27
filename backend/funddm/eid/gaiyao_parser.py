@@ -223,9 +223,15 @@ def _fees(compact_text: str) -> dict:
                      ("SALES_FEE_RATE", _SALES_FEE), ("ALL_IN_FEE", _ALL_IN_FEE)):
         m = pat.search(compact_text)
         out[key] = float(m.group(1)) if m else None
-    m = _COMPILE_DATE.search(compact_text) or _COMPILE_DATE_ISO.search(compact_text)
-    out["GAIYAO_DATE"] = (f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
-                          if m else None)
+    m = _COMPILE_DATE.search(compact_text)
+    if m:
+        out["GAIYAO_DATE"] = (f"{m.group(1)}-{int(m.group(2)):02d}-"
+                              f"{int(m.group(3)):02d}")
+    else:
+        # ISO 形态(编制日期：2026-12-01, 交银施罗德系概要实证)——曾统一按中文
+        # 版式取 group(2)/(3) 致 IndexError('no such group')批量 FAILED
+        m2 = _COMPILE_DATE_ISO.search(compact_text)
+        out["GAIYAO_DATE"] = m2.group(1) if m2 else None
     return out
 
 

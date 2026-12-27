@@ -457,6 +457,11 @@ def parse_instance(html: str) -> dict | None:
                              "bench_ret": nums[2], "bench_std": nums[3]})
             continue
 
+    # ---- alloc 双空行剔除: amount 与 pct_tna 皆空 = 披露'-'的未持有项
+    # (贵金属投资/衍生品/无值行业行等), 无分析价值(用户 2026-12-27 指定) ----
+    alloc = [a for a in alloc if a.get("amount") is not None
+             or a.get("pct_tna") is not None]
+
     # ---- 主基金级字段合入 '' 行: 持有人结构/货基特色(MAT/SMD/DEV)/TA/TNA;
     # TNA=各类份额期末资产净值合计; 多类基金原无 '' 行, 此处专建(schema 预留
     # CLASS_CODE=''=主基金级合计/年报主基金字段) ----

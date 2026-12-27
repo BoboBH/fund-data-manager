@@ -402,3 +402,29 @@ class TestManagerLayoutC:
         d = parse_gaiyao(FIX.read_text(encoding="utf-8"))
         assert d["MANAGER_NAME"] == "纪玲云"                 # 布局A 既有锚仍生效
         assert d["SECURITY_START_DATE"] == "2009-07-09"
+
+
+class TestGaiyaoDateIso:
+    """编制日期双形态: 中文(2026年11月27日)/ISO(2026-12-01)——曾统一按中文
+    版式取组致 IndexError('no such group')批量 FAILED(2026-12-27 修复)。"""
+
+    def test_iso_compile_date(self):
+        """【场景】编制日期为 ISO 形态的概要(交银施罗德系新概要)。
+        【基金: 020886 概要原文版式】"""
+        text = ("基金产品资料概要更新编制日期：2026-12-01送出日期：2026-12-25"
+                "基金简称交银施罗德中债0-3年政策性金融债指数债券基金代码020886"
+                "基金管理人交银施罗德基金管理有限公司基金托管人交通银行股份有限公司"
+                "基金合同生效日2021-03-04基金类型债券型交易币种人民币运作方式普通开放式"
+                "开放频率每个开放日投资目标紧密跟踪标的指数。")
+        d = parse_gaiyao(text)
+        assert d["GAIYAO_DATE"] == "2026-12-01"             # 不再抛 IndexError
+        assert d["OPERATION_MODE"] == "普通开放式"           # 其余键值不受影响
+
+    def test_chinese_compile_date_regression(self):
+        """【场景】中文形态编制日期回归(原语料)。【基金: 000032 语料 1635650】"""
+        d = parse_gaiyao(FIX.read_text(encoding="utf-8"))
+        assert d["GAIYAO_DATE"] == "2026-11-27"
+
+    def test_no_compile_date(self):
+        """【场景】无编制日期 → None 不抛。【合成】"""
+        assert parse_gaiyao("基金简称X基金代码000001")["GAIYAO_DATE"] is None

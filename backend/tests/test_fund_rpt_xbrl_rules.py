@@ -361,10 +361,10 @@ class TestAlloc:
         → item_name=中文行业(曾只存字母码)。【基金:110022 Q2 / 000032 FY】"""
         names = [x["item_name"] for x in load("fr_110022_q2.html")["alloc"]
                  if x["asset_class"] == "2"]
-        assert len(names) == 19
+        assert len(names) == 6                      # 未持有行业('-'双空)已按规则剔除
         assert names[0] == "农、林、牧、渔业" and "制造业" in names
         assert not any(len(n) == 1 and n.isalpha() for n in names)  # 无字母码残留
-        assert "综合" in names
+        assert "综合" not in names                    # 未持有的综合行业('-')已剔除
 
     def test_industry_qdii_gics_chinese(self):
         """【场景】QDII 3列 [行业名|公允|占比] + GICS 中英双语裁英文
@@ -393,7 +393,7 @@ class TestAlloc:
         落库层行为)。【基金:512690 Q3 / 028272 Q3】"""
         n = len([x for x in load("fr_512690_q3.html")["alloc"]
                  if x["asset_class"] == "2"])
-        assert n == 49                                              # 19+19+GICS10
+        assert n == 3                       # '-'双空剔除后仅持有行业(制造/采矿)
 
     def test_moneyfund_no_industry(self):
         """【场景】货基无行业表 → asset_class=2 零行。【基金:288101 HY】"""
@@ -407,7 +407,7 @@ class TestAlloc:
         assert any("固定收益投资" in x["item_name"] for x in a1)
         assert any(x["item_name"] == "合计" for x in a1)            # 大类合计行保留
         a4 = [x for x in load("fr_288101_hy.html")["alloc"] if x["asset_class"] == "4"]
-        assert len(a4) == 10 and a4[0]["item_name"]                 # 同业存单品种
+        assert len(a4) == 2 and a4[0]["item_name"]      # 同业存单有值品种('-'已剔除)
 
     def test_repo_financing_section_closed(self):
         """【场景】大类资产后「债券回购融资情况」3 列行不串 asset 节
@@ -514,3 +514,16 @@ class TestFundLevelFields:
             m0 = next(m for m in load(f)["metric"] if m["class_code"] == "")
             for k in ("holder_count", "inst_pct", "mat_end", "dev_high"):
                 assert k not in m0, f"{f} 季报误产 {k}"
+
+
+    def test_alloc_both_null_filtered(self):
+        """【场景】alloc 行 amount 与 pct_tna 皆空(披露'-'的未持有项: 贵金属
+        投资/衍生品/无值行业行)整行剔除——用户 2026-12-27 指定。
+        【基金: 000032 FY / 512690 Q3】"""
+        for f in ("fr_000032_fy.html", "fr_512690_q3.html", "fr_028272_q3.html"):
+            assert not [x for x in load(f)["alloc"]
+                        if x["amount"] is None and x["pct_tna"] is None]
+        names = [x["item_name"] for x in load("fr_000032_fy.html")["alloc"]
+                 if x["asset_class"] == "1"]
+        assert "贵金属投资" not in names and "金融衍生品投资" not in names
+        assert "固定收益投资" in names and "合计" in names   # 有值行保留
