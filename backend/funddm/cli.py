@@ -164,7 +164,9 @@ def main():
                                "(台账防重)→XBRL实例页结构化解析→落地eid_fund_rpt_*五表"
                                "(statement/metric/holding/alloc/perf); 无XBRL实例→noevent留痕")
     p21d.add_argument("--fund-code", nargs="*", default=None,
-                      help="定向基金代码(可多个, E2E默认9只类型覆盖基金)")
+                      help="定向基金代码(可多个, E2E默认9只类型覆盖基金); 缺省=全市场窗口模式")
+    p21d.add_argument("--report-code", nargs="*", default=None,
+                      help="定向公告码(缺省六码: 季报4+中报+年报; 全市场年报补齐用 FB010010)")
     p21d.add_argument("--start", default="2026-01-01", help="扫描窗口起点 YYYY-MM-DD")
     p21d.add_argument("--end", default=None, help="扫描窗口终点 YYYY-MM-DD(缺省今日)")
     p21d.add_argument("--limit", type=int, default=None, help="本次最多处理份数")
@@ -303,11 +305,12 @@ def main():
                                         start_date=args.start, end_date=args.end, limit=args.limit)
     elif args.cmd == "fund-rpt-parse":
         from funddm.pipelines.fund_rpt import EidFundRptPipeline, REPORT_CODES
-        codes = split_codes(args.fund_code) if args.fund_code else list(REPORT_CODES)
+        # 无 --fund-code → fund_codes=None → 全市场窗口模式(按公告码+日期窗);
+        # 有 --fund-code → 定向模式(9 基金用法)
+        codes = split_codes(args.fund_code) if args.fund_code else None
+        rcodes = args.report_code or list(REPORT_CODES)
         pipe = EidFundRptPipeline(engine, client, store, s,
-                                  codes=["FB030010", "FB030020", "FB030030",
-                                         "FB030040", "FB020010", "FB010010"],
-                                  fund_codes=codes)
+                                  codes=rcodes, fund_codes=codes)
         stats = pipe.run(start_date=args.start, end_date=args.end,
                          limit=args.limit)
     elif args.cmd == "subs-pipeline":

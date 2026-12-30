@@ -151,10 +151,13 @@ class EidFundRptPipeline(DocumentPipeline):
         return self._fid_cache[fund_code]
 
     def scan_rows(self, start_date: str, end_date: str, limit: int | None) -> list[dict]:
-        """扫描源 = advanced_search_xbrl.do 按【基金×公告码】定向搜索——
-        全局搜索分页有深度上限(9 基金 2026 季报不在可达范围, 2026-12-22 实证),
-        fundCode 定向过滤精准返回每只基金的实例(110022 四季各 1 份实证);
-        ODKU/seen 去重, fund_codes 定向, limit 截断。"""
+        """扫描源 = advanced_search_xbrl.do。
+        fund_codes 定向(非空) → 按【基金×公告码】搜索(全局分页深度上限绕开);
+        fund_codes 空 → 【全市场窗口模式】按公告码+日期窗分页枚举全部实例
+        (2026-12-30 实证: FB010010 年报窗 2026-03-26..03-31 共 13,219 实例,
+        深度无上限可翻至末页, 133 页即扫完)。ODKU/seen 去重, limit 截断。"""
+        if not self.fund_codes:
+            return self._scan_window(start_date, end_date, limit)
         out: list[dict] = []
         seen: set[int] = set()
 
@@ -207,6 +210,53 @@ class EidFundRptPipeline(DocumentPipeline):
                     })
                     if limit is not None and len(out) >= limit:
                         return out
+        return out
+
+    def _scan_window(self, start_date: str, end_date: str,
+                     limit: int | None) -> list[dict]:
+        """全市场窗口扫描: 按【公告码×日期窗】分页枚举全部 XBRL 实例
+        (fundCode 不过滤; 2026-12-30 实证 FB010010 年报窗深度无上限可翻尽,
+        13,219 实例 133 页)。每码独立分页, seen 去重, limit 截断。"""
+        out: list[dict] = []
+        seen: set[int] = set()
+
+        def _search(code: str) -> list[dict]:
+            extra = {'fundType': '', 'reportTypeCode': code, 'reportYear': '',
+                     'fundCompanyShortName': '', 'fundCode': '',
+                     'fundShortName': '', 'startUploadDate': start_date,
+                     'endUploadDate': end_date}
+            start, rows = 0, []
+            while True:
+                params = build_ao(extra, start=start, length=100,
+                                  icolumns=len(_COLS), mdata_props=_COLS)
+                res = self.client.get(_XBRL_SEARCH, params)
+                data = json.loads(res.content.decode("utf-8", errors="replace"))
+                batch = data.get("aaData") or []
+                rows.extend(batch)
+                start += len(batch)
+                if not batch or start >= int(data.get("iTotalDisplayRecords") or 0):
+                    break
+            return rows
+
+        for code in self.codes:
+            for r in _search(code):
+                uid = int(r.get("uploadInfoId") or 0)
+                if not uid or uid in seen:
+                    continue
+                seen.add(uid)
+                out.append({
+                    "ANNOUNCE_DETAIL_ID": uid,       # 源锚=XBRL 实例 id(唯一)
+                    "UPLOAD_INFO_ID": uid,
+                    "FUND_ID": r.get("fundId"),
+                    "FUND_CODE": r.get("fundCode"),
+                    "REPORT_CODE": code,
+                    "REPORT_NAME": r.get("reportDesp"),
+                    "UPLOAD_DATE": r.get("uploadDate") or r.get("reportSendDate"),
+                    "XBRL_INSTANCE_ID": uid,
+                    "XBRL_PATH": None, "PDF_PATH": None, "DONE_SEEN": False,
+                })
+                if limit is not None and len(out) >= limit:
+                    return out
         return out
 
     def batch_scope(self, start_date: str, limit: int | None) -> dict:
