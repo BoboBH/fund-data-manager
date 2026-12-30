@@ -13,6 +13,7 @@ funddm/eid/fund_rpt_xbrl.parse_instance 见各文件设计说明。
 from __future__ import annotations
 
 import logging
+import time
 
 import sqlalchemy as sa
 
@@ -225,16 +226,27 @@ class EidFundRptPipeline(DocumentPipeline):
                      'fundCompanyShortName': '', 'fundCode': '',
                      'fundShortName': '', 'startUploadDate': start_date,
                      'endUploadDate': end_date}
-            start, rows = 0, []
+            start, rows, retries = 0, [], 0
+            total = None
             while True:
                 params = build_ao(extra, start=start, length=100,
                                   icolumns=len(_COLS), mdata_props=_COLS)
                 res = self.client.get(_XBRL_SEARCH, params)
                 data = json.loads(res.content.decode("utf-8", errors="replace"))
+                total = int(data.get("iTotalDisplayRecords") or 0)
                 batch = data.get("aaData") or []
+                if not batch and start < total and retries < 5:
+                    # 返空守卫: 未到末页却空页 = EID 服务端异常形状(已知特性)
+                    # → 退避重试同页(2026-12-30 全市场首扫 16:19 首页即空实证)
+                    retries += 1
+                    log.warning("window scan 空页重试 %d: code=%s start=%d/%s",
+                                retries, code, start, total)
+                    time.sleep(60)
+                    continue
+                retries = 0
                 rows.extend(batch)
                 start += len(batch)
-                if not batch or start >= int(data.get("iTotalDisplayRecords") or 0):
+                if not batch or start >= total:
                     break
             return rows
 
