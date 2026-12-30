@@ -18,7 +18,7 @@
 仍占则该任务记 SKIPPED_BUSY 链继续。单任务 FAILED 不中断链(失败隔离)。
 成败判定沿用项目口径: 进程退出后读日志末行 stats JSON 的 status 字段
 (EXIT_CODE 恒 null)。漏触发(容器重启错过时点)不补跑过期任务
-(misfire_grace_time=None)。FUND_DM_SCHEDULER=1 时随 app startup 启动。
+(misfire_grace_time=6h, 宿主机休眠唤醒后仍补跑)。FUND_DM_SCHEDULER=1 时随 app startup 启动。
 """
 from __future__ import annotations
 
@@ -244,7 +244,9 @@ def start_scheduler(engine, enabled: bool | None = None) -> BackgroundScheduler 
             run_chain, CronTrigger(timezone=TZ, **chain["cron"]),
             args=[engine, chain["jobs"]],
             id=chain["name"], name=chain["name"],
-            misfire_grace_time=None,  # 漏触发不补跑过期任务
+            # 有限宽限 6h: 宿主机深夜休眠冻结容器跨过触发点(12-29 夜实证,
+            # 22/23/05 三链连失) → 唤醒后 6h 内仍补跑, 单飞行互斥保证串行消化
+            misfire_grace_time=21600,
             coalesce=True, max_instances=1, replace_existing=True)
     _scheduler.start()
     log.info("scheduler started: %d chains", len(CHAINS))
