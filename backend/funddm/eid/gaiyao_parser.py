@@ -25,6 +25,7 @@ PROFILE 五段原文(去空白, ≤2000 字符); 另附 ORGAN_NAME/CUSTODIAN_NAM
 裸百分比)、下属基金交易代码标签、业绩比较基准正文引述不误切。
 """
 from __future__ import annotations
+import json
 import re
 
 # 页脚页码行: PyMuPDF 对 " 2 / 4 " 型页脚的提取整行仅含 N / M
@@ -235,6 +236,132 @@ def _fees(compact_text: str) -> dict:
     return out
 
 
+_M_AMT = re.compile(r"([\d,]+(?:\.[\d]+)?)万?元?(?:≤|<)(?:M)?[^\d]*([\d,]+(?:\.[\d]+)?)?")
+_FEE_NAME_TYPE = {"赎回费": 2, "申购费": 1, "认购费": 1, "销售服务费": 4}
+_FEE_NAME_TYPE["超额收益费"] = 3
+_FEE_NAME_TYPE["超额收益"] = 3
+_FEE_TOKEN = re.compile(
+    r"(赎回费|申购费|认购费|销售服务费|超额收益费?|超额收益|同上)"
+    r"|(个人投资者|机构投资者)"
+    r"|((?:\d+(?:\.\d+)?天|N)\s*<\s*N(?:\s*≤\s*\d+(?:\.\d+)?天)?"
+    r"|N\s*[≥≤<]\s*\d+(?:\.\d+)?天"
+    r"|\d+(?:\.\d+)?天\s*≤\s*N(?:\s*≤\s*\d+(?:\.\d+)?天)?"
+    r"|M\s*<\s*[\d,]+(?:\.\d+)?万?元?"
+    r"|M\s*≥\s*[\d,]+(?:\.\d+)?万?元?"
+    r"|[\d,]+(?:\.\d+)?万?元?\s*≤\s*M(?:\s*<\s*[\d,]+(?:\.\d+)?万?元?)?)"
+    r"|(\d+(?:\.\d+)?\s*%)"
+    r"|((?:每笔)?\s*[\d,]+(?:\.\d+)?\s*元)"
+)
+
+
+def _tier_range(s: str) -> tuple | None:
+    """期限阶梯串('0天<N≤6天'/'N≥7天'/'7天≤N≤29天'/'N≤30天') → (min, max)。"""
+    m = re.match(r"(\d+(?:\.\d+)?)天<N≤(\d+(?:\.\d+)?)天", s)
+    if m:
+        return float(m.group(1)), float(m.group(2))
+    m = re.match(r"(\d+(?:\.\d+)?)天≤N≤(\d+(?:\.\d+)?)天", s)
+    if m:
+        return float(m.group(1)), float(m.group(2))
+    m = re.match(r"N≥(\d+(?:\.\d+)?)天", s)
+    if m:
+        return float(m.group(1)), None
+    m = re.match(r"N[≤<](\d+(?:\.\d+)?)天", s)
+    if m:
+        return 0.0, float(m.group(1))
+    return None
+
+
+def _fee_tiers(text: str | None) -> list[dict]:
+    """概要「(一)基金销售相关费用」阶梯块 → 费率阶梯行列表。
+    每行: {fee_type, investor_type, tier_unit, tier_min, tier_max,
+           amt_min, amt_max, rate, fixed_amt}。
+    版式(000032 T份额概要实证): 每视觉行以投资者单元格收尾——
+    [级别|期限|费率|个人投资者][期限|费率|同上]…; 同上=承前投资者;
+    无投资者列的表(基金级)整块末尾一次落地 investor=0。无费率档不产行
+    (宁缺勿脏); 无该块 → 空列表。"""
+    c = compact(text or "")
+    i0 = c.find("基金销售相关费用")
+    i1 = c.find("基金运作相关费用", i0 + 1) if i0 >= 0 else -1
+    if i0 < 0 or i1 <= i0:
+        return []
+    region = c[i0:i1].split("注：")[0]
+    rows: list[dict] = []
+    seen: set = set()
+    buf: list[dict] = []          # 本视觉行的阶梯档(费率可能后置)
+    cur_type = None
+    last_inv = 0
+
+    def _flush(investor: int):
+        nonlocal buf
+        for base in buf:
+            if base.get("fee_type") is None:
+                continue          # 费用名未定(版式变体: 阶梯行先于费用名) → 宁缺勿脏
+            if base.get("rate") is None and base.get("fixed_amt") is None:
+                continue          # 无费率档 → 宁缺勿脏
+            row = dict(base)
+            row["investor_type"] = investor
+            key = json.dumps(row, sort_keys=True, default=str)
+            if key not in seen:
+                seen.add(key)
+                rows.append(row)
+        buf = []
+
+    for m in _FEE_TOKEN.finditer(region):
+        name, inv_t, rng, rate_t, fixed_t = m.groups()
+        if name:
+            _flush(last_inv)
+            if name != "同上":
+                cur_type = _FEE_NAME_TYPE.get(name)
+            continue
+        if inv_t:
+            _flush({"个人投资者": 1, "机构投资者": 2}[inv_t])
+            last_inv = _FEE_NAME_TYPE and {"个人投资者": 1, "机构投资者": 2}[inv_t]
+            continue
+        if rng:
+            base = {"fee_type": cur_type, "tier_unit": None}
+            m_amt = (re.fullmatch(r"M\s*<\s*([\d,]+(?:\.[\d]+)?)万?元?", rng)
+                     or re.fullmatch(r"M\s*≥\s*([\d,]+(?:\.[\d]+)?)万?元?", rng)
+                     or re.fullmatch(r"([\d,]+(?:\.[\d]+)?)万?元?\s*≤\s*M\s*<\s*"
+                                     r"([\d,]+(?:\.[\d]+)?)万?元?", rng))
+            if m_amt:
+                v1 = float(m_amt.group(1).replace(",", "")) * 10000
+                v2 = (float(m_amt.group(2).replace(",", "")) * 10000
+                      if m_amt.lastindex == 2 and m_amt.group(2) else None)
+                if "≥" in rng:                       # M≥X万 → 金额下限
+                    base.update({"amt_min": v1})
+                elif v2 is not None:                 # X≤M<Y → 金额区间
+                    base.update({"amt_min": v1, "amt_max": v2})
+                else:                                # M<X万 → 金额上限
+                    base.update({"amt_max": v1})
+            else:
+                lo, hi = _tier_range(rng.replace(" ", "")) or (None, None)
+                base.update({"tier_unit": 1, "tier_min": lo, "tier_max": hi})
+            buf.append(base)
+            continue
+        if rate_t and buf:
+            buf[-1]["rate"] = float(rate_t.replace("%", "").strip())
+            continue
+        if fixed_t and buf:
+            mm = re.search(r"([\d,]+(?:\.[\d]+)?)\s*元", fixed_t)
+            buf[-1]["fixed_amt"] = (float(mm.group(1).replace(",", ""))
+                                    if mm else None)
+            continue
+    _flush(last_inv)
+
+    # 超额收益费(浮动费率基金, 如有): 披露于运作相关费用块——
+    # 「…超额收益…X%」首个命中率 → FEE_TYPE=3 一行(000032 语料无此费=不产行)
+    i2 = c.find("基金运作相关费用", i0 + 1) if i0 >= 0 else -1
+    if i2 >= 0:
+        tail = c[i2:i2 + 1500]
+        m3 = re.search(r"超额收益[^0-9%]{0,30}(\d+(?:\.\d+)?)\s*%", tail)
+        if m3:
+            rows.append({"fee_type": 3, "investor_type": 0, "tier_unit": None,
+                         "tier_min": None, "tier_max": None,
+                         "rate": float(m3.group(1))})
+
+    return rows
+
+
 def parse_gaiyao(text: str | None) -> dict:
     """产品资料概要标准化解析(键集见模块 docstring); 缺标签 → None, 不抛异常。"""
     c = compact(text)
@@ -242,4 +369,5 @@ def parse_gaiyao(text: str | None) -> dict:
     out["CLASS_SEQ"] = _class_seq(out["MAIN_NAME"], out["CLASS_NAME"])
     out.update(_sections(c))
     out.update(_fees(c))
+    out["FEE_TIERS"] = _fee_tiers(text)
     return out

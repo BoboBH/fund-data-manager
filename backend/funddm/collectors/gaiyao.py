@@ -44,7 +44,8 @@ from sqlalchemy.dialects.mysql import insert
 from funddm.collectors.bulletin_index import BulletinIndexCollector
 from funddm.collectors.document_pdf import _register, validate_pdf
 from funddm.db.dao import finish_batch, get_or_create_batch, insert_rows, update_batch_cursor
-from funddm.db.models import t_bulletin, t_fund_info, t_shareclass
+from funddm.db.models import (t_bulletin, t_fund_info, t_shareclass,
+                              t_shareclass_fee)
 from funddm.eid.endpoints import ENDPOINTS
 from funddm.eid.gaiyao_parser import parse_gaiyao
 
@@ -185,8 +186,39 @@ def _upsert_fund_info(conn, fund_code: str, doc: dict, fid: str | None) -> str:
     return "inserted"
 
 
+def _upsert_fund_fee(conn, tiers: list[dict], main_code: str | None,
+                     class_code: str | None = None, ann_id=None) -> int:
+    """费率阶梯行落地 eid_fund_shareclass_fee: FUND_CODE=份额代码(概要下属
+    代码, 退主代码), UK(FUND_CODE,FEE_TYPE,INVESTOR_TYPE,TIER_UNIT,TIER_MIN,
+    TIER_MAX) ODKU 刷新 RATE/FIXED_AMT/SOURCE_ANN_ID(用户 2026-12-27 指定:
+    概要披露的申购费/赎回费/超额收益费按阶梯落地)。返回落地行数。"""
+    if not tiers:
+        return 0
+    code = class_code or main_code
+    if not code:
+        return 0
+    rows = []
+    for x in tiers:
+        if x.get("rate") is None and x.get("fixed_amt") is None:
+            continue
+        rows.append({
+            "FUND_CODE": code, "FEE_TYPE": x["fee_type"],
+            "INVESTOR_TYPE": x.get("investor_type", 0),
+            "TIER_UNIT": x.get("tier_unit"),
+            "TIER_MIN": x.get("tier_min"), "TIER_MAX": x.get("tier_max"),
+            "AMT_MIN": x.get("amt_min"), "AMT_MAX": x.get("amt_max"),
+            "RATE": x.get("rate"), "FIXED_AMT": x.get("fixed_amt"),
+            "CURRENCY": "CNY", "SOURCE_ANN_ID": ann_id,
+        })
+    if not rows:
+        return 0
+    insert_rows(conn, t_shareclass_fee, rows,
+                update_cols=["RATE", "FIXED_AMT", "SOURCE_ANN_ID"])
+    return len(rows)
+
+
 def apply_gaiyao_result(conn, parsed: dict, main_code: str | None = None,
-                        fid: str | None = None) -> dict:
+                        fid: str | None = None, ann_id=None) -> dict:
     """概要解析结果 → ODKU upsert(单基金流程/市场全量 pipeline 共用的落地原语):
     shareclass 行按 CLASS_CODE(下属基金代码, 退 MAIN_CODE/main_code; 新份额自动
     建行, 缺列 None 保护只补不洗, INCEPTION_DATE/CLASS_CODE 恒不触碰) +
@@ -197,7 +229,10 @@ def apply_gaiyao_result(conn, parsed: dict, main_code: str | None = None,
     ok = _upsert_shareclass(conn, parsed, fid, main_code)
     class_code = (parsed["CLASS_CODE"] or parsed["MAIN_CODE"] or main_code) if ok else None
     state = _upsert_fund_info(conn, main_code, parsed, fid) if main_code else "noop"
-    return {"class_code": class_code, "fund_updated": state != "noop"}
+    fee_rows = _upsert_fund_fee(conn, parsed.get("FEE_TIERS") or [],
+                                main_code, class_code, ann_id)
+    return {"class_code": class_code, "fund_updated": state != "noop",
+            "fee_rows": fee_rows}
 
 
 def gaiyao_refresh(engine, client, store, settings, fund_code: str,

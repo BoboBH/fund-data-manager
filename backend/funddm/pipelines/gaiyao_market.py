@@ -83,7 +83,8 @@ class GaiyaoPipeline(DocumentPipeline):
         doc = parse_gaiyao(text)
         with self.engine.begin() as c:  # 落地 + DONE 原子: 任一异常整体回滚
             applied = apply_gaiyao_result(c, doc, main_code=row["FUND_CODE"],
-                                          fid=row["FUND_ID"])
+                                          fid=row["FUND_ID"],
+                                          ann_id=row["ANNOUNCE_DETAIL_ID"])
             detail = f"code={applied['class_code']}" if applied["class_code"] else "no code"
             self._ledger(c, udid, "DONE", detail)
         return {}

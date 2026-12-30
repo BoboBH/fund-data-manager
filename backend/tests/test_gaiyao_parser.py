@@ -428,3 +428,52 @@ class TestGaiyaoDateIso:
     def test_no_compile_date(self):
         """【场景】无编制日期 → None 不抛。【合成】"""
         assert parse_gaiyao("基金简称X基金代码000001")["GAIYAO_DATE"] is None
+
+
+class TestFeeTiers:
+    """销售相关费用阶梯 → FEE_TIERS(eid_fund_shareclass_fee 装数口径)。"""
+
+    def test_redemption_ladder_000032(self):
+        """【场景】T份额概要赎回费个人/机构双组×持有期阶梯, 申购费0(注记不产行)。
+        【基金: 000032 语料 1635650】"""
+        d = parse_gaiyao(FIX.read_text(encoding="utf-8"))
+        tiers = [(x["fee_type"], x["investor_type"], x["tier_unit"],
+                  x["tier_min"], x["tier_max"], x["rate"]) for x in d["FEE_TIERS"]]
+        assert tiers == [
+            (2, 1, 1, 0.0, 6.0, 1.5),      # 赎回费 个人 0<N≤6天 1.50%
+            (2, 1, 1, 7.0, None, 0.0),     # 赎回费 个人 N≥7天 0
+            (2, 2, 1, 0.0, 6.0, 1.5),      # 赎回费 机构 0<N≤6天 1.50%
+            (2, 2, 1, 7.0, 29.0, 1.0),     # 赎回费 机构 7≤N≤29天 1.00%
+            (2, 2, 1, 30.0, None, 0.0),    # 赎回费 机构 N≥30天 0
+        ]
+
+    def test_subscription_amount_ladder(self):
+        """【场景】申购费按金额(M)阶梯+固定费用; 赎回费同块并存。【合成版式】"""
+        text = ("基金简称X基金代码000001"
+                "基金销售相关费用以下费用在认购/申购/赎回基金过程中收取："
+                "费用类型份额（S）或金额（M）/持有期限（N）收费方式/费率备注"
+                "申购费M<100万元1.50%100万元≤M<300万元1.20%M≥300万元每笔1000元"
+                "赎回费0天<N≤7天1.50%N≥7天0.00%"
+                "基金运作相关费用管理费年费率0.30%")
+        d = parse_gaiyao(text)
+        tiers = {(x["fee_type"], x.get("amt_min"), x.get("amt_max"),
+                  x.get("rate"), x.get("fixed_amt")) for x in d["FEE_TIERS"]
+                 if x["fee_type"] == 1}
+        assert (1, None, 1000000.0, 1.5, None) in tiers
+        assert (1, 1000000.0, 3000000.0, 1.2, None) in tiers
+        assert (1, 3000000.0, None, None, 1000.0) in tiers
+        rd = [(x["tier_min"], x["tier_max"], x["rate"]) for x in d["FEE_TIERS"]
+              if x["fee_type"] == 2]
+        assert (0.0, 7.0, 1.5) in rd and (7.0, None, 0.0) in rd
+
+    def test_excess_income_fee(self):
+        """【场景】浮动费率基金超额收益计提(如有)→ FEE_TYPE=3。【合成版式】"""
+        text = ("基金销售相关费用赎回费0天<N≤7天0.50%基金运作相关费用管理费"
+                "年费率0.50%超额收益费对年化超额收益的20%进行计提")
+        d = parse_gaiyao(text)
+        assert any(x["fee_type"] == 3 and x["rate"] == 20.0
+                   for x in d["FEE_TIERS"])
+
+    def test_no_fee_block(self):
+        """【场景】无销售费用块(如纯图片/异常页) → 空列表不抛。【合成】"""
+        assert parse_gaiyao("基金简称X基金代码000001")["FEE_TIERS"] == []

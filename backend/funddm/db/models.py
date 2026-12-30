@@ -214,6 +214,25 @@ t_event_split = Table("eid_event_split", metadata,
 
 # ---------- 份额级主档(业务主档而非 EID 镜像表;表名已对齐 eid_ 前缀规范) ----------
 
+t_shareclass_fee = Table("eid_fund_shareclass_fee", metadata,
+    Column("ID", BIGINT, primary_key=True),
+    Column("FUND_CODE", String(20), nullable=False, default=""),
+    Column("FEE_TYPE", SmallInteger, nullable=False),
+    Column("INVESTOR_TYPE", SmallInteger, nullable=False, default=0),
+    Column("TIER_UNIT", SmallInteger),
+    Column("TIER_MIN", Numeric(18, 2)),
+    Column("TIER_MAX", Numeric(18, 2)),
+    Column("AMT_MIN", Numeric(18, 2)),
+    Column("AMT_MAX", Numeric(18, 2)),
+    Column("RATE", Numeric(12, 6)),
+    Column("FIXED_AMT", Numeric(18, 2)),
+    Column("CURRENCY", String(3)),
+    Column("PERF_HURDLE_RATE", Numeric(12, 6)),
+    Column("SOURCE_ANN_ID", BIGINT),
+    Column("TIME_ADD", TIMESTAMP),
+    Column("TIME_UPDATE", TIMESTAMP),
+)
+
 t_shareclass = Table("eid_fund_shareclass_info", metadata,
     Column("ID", BIGINT, primary_key=True),
     Column("CODE", String(16), nullable=False),
