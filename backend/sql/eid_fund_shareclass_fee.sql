@@ -19,10 +19,10 @@ CREATE TABLE `eid_fund_shareclass_fee` (
   `FUND_CODE`     varchar(20)     NOT NULL DEFAULT '' COMMENT '份额基金代码（概要下属基金代码/主代码，替代 master 表 SEC_ID）',
   `FEE_TYPE`      tinyint         NOT NULL COMMENT '费用类型：1=申购费(含认购) 2=赎回费 3=超额收益费/浮动计提 4=销售服务费(预留)',
   `INVESTOR_TYPE` tinyint         NOT NULL DEFAULT 0 COMMENT '投资者类型：0=不区分 1=个人投资者 2=机构投资者',
-  `TIER_UNIT`     tinyint         DEFAULT NULL COMMENT '阶梯期限单位：1=天 NULL=按金额或不分期限',
-  `TIER_MIN`      decimal(18,2)   DEFAULT NULL COMMENT '持有期限下限(天，含)，NULL=无下限',
+  `TIER_UNIT`     tinyint         NOT NULL DEFAULT 0 COMMENT '阶梯期限单位：0=不按期限(金额阶梯/不分档) 1=天',
+  `TIER_MIN`      decimal(18,2)   NOT NULL DEFAULT 0 COMMENT '持有期限下限(天，含)，0=无下限或不按期限',
   `TIER_MAX`      decimal(18,2)   DEFAULT NULL COMMENT '持有期限上限(天，含)，NULL=无上限',
-  `AMT_MIN`       decimal(18,2)   DEFAULT NULL COMMENT '申购金额下限(元)，按金额阶梯时用',
+  `AMT_MIN`       decimal(18,2)   NOT NULL DEFAULT 0 COMMENT '申购金额下限(元)，0=不按金额阶梯',
   `AMT_MAX`       decimal(18,2)   DEFAULT NULL COMMENT '申购金额上限(元)，按金额阶梯时用',
   `RATE`          decimal(12,6)   DEFAULT NULL COMMENT '费率(%)，如 1.50 表示 1.50%',
   `FIXED_AMT`     decimal(18,2)   DEFAULT NULL COMMENT '固定费用金额(元/笔)，按金额固定费用时用',
@@ -32,7 +32,7 @@ CREATE TABLE `eid_fund_shareclass_fee` (
   `TIME_ADD`      timestamp       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '数据新增时间',
   `TIME_UPDATE`   timestamp       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
   PRIMARY KEY (`ID`),
-  UNIQUE KEY `uk_code_fee_tier` (`FUND_CODE`, `FEE_TYPE`, `INVESTOR_TYPE`, `TIER_UNIT`, `TIER_MIN`, `TIER_MAX`),
+  UNIQUE KEY `uk_code_fee_tier` (`FUND_CODE`, `FEE_TYPE`, `INVESTOR_TYPE`, `TIER_UNIT`, `TIER_MIN`, `AMT_MIN`),
   KEY `idx_fee_type` (`FEE_TYPE`)
 )
 COMMENT='EID基金份额费率表【EID数据源表：数据源为基金产品资料概要(FA010070/080 销售相关费用阶梯)——申购费/赎回费/超额收益费按投资者类型×持有期限阶梯一行一条；管理费/托管费/销售服务费年费率落 eid_fund_shareclass_info 不入本表】';

@@ -189,9 +189,11 @@ def _upsert_fund_info(conn, fund_code: str, doc: dict, fid: str | None) -> str:
 def _upsert_fund_fee(conn, tiers: list[dict], main_code: str | None,
                      class_code: str | None = None, ann_id=None) -> int:
     """费率阶梯行落地 eid_fund_shareclass_fee: FUND_CODE=份额代码(概要下属
-    代码, 退主代码), UK(FUND_CODE,FEE_TYPE,INVESTOR_TYPE,TIER_UNIT,TIER_MIN,
-    TIER_MAX) ODKU 刷新 RATE/FIXED_AMT/SOURCE_ANN_ID(用户 2026-12-27 指定:
-    概要披露的申购费/赎回费/超额收益费按阶梯落地)。返回落地行数。"""
+    代码, 退主代码)。语义(用户 2026-12-27 指定):
+    - UK(FUND_CODE,FEE_TYPE,INVESTOR_TYPE,TIER_UNIT,TIER_MIN,AMT_MIN),
+      UK 组件 NOT NULL 默认 0(无期限/无下限/不按金额) ;
+    - 按 fee_type 全删全加: 概要费率更新=该类型整体替换;
+    - 无费率且无固定金额的档不产行(宁缺勿脏)。返回落地行数。"""
     if not tiers:
         return 0
     code = class_code or main_code
@@ -199,19 +201,38 @@ def _upsert_fund_fee(conn, tiers: list[dict], main_code: str | None,
         return 0
     rows = []
     for x in tiers:
+        ft = x.get("fee_type")
+        if ft is None:
+            continue
         if x.get("rate") is None and x.get("fixed_amt") is None:
             continue
         rows.append({
-            "FUND_CODE": code, "FEE_TYPE": x["fee_type"],
-            "INVESTOR_TYPE": x.get("investor_type", 0),
-            "TIER_UNIT": x.get("tier_unit"),
-            "TIER_MIN": x.get("tier_min"), "TIER_MAX": x.get("tier_max"),
-            "AMT_MIN": x.get("amt_min"), "AMT_MAX": x.get("amt_max"),
+            "FUND_CODE": code, "FEE_TYPE": ft,
+            "INVESTOR_TYPE": x.get("investor_type") or 0,
+            "TIER_UNIT": x.get("tier_unit") or 0,
+            "TIER_MIN": x.get("tier_min") or 0,
+            "TIER_MAX": x.get("tier_max"),
+            "AMT_MIN": x.get("amt_min") or 0,
+            "AMT_MAX": x.get("amt_max"),
             "RATE": x.get("rate"), "FIXED_AMT": x.get("fixed_amt"),
             "CURRENCY": "CNY", "SOURCE_ANN_ID": ann_id,
         })
     if not rows:
         return 0
+    # UK 组件去重(同键保首行)
+    seen, dedup = set(), []
+    for r in rows:
+        k = (r["FUND_CODE"], r["FEE_TYPE"], r["INVESTOR_TYPE"],
+             r["TIER_UNIT"], r["TIER_MIN"], r["AMT_MIN"])
+        if k not in seen:
+            seen.add(k)
+            dedup.append(r)
+    rows = dedup
+    # 按 fee_type 全删全加
+    for ft in sorted({r["FEE_TYPE"] for r in rows}):
+        conn.execute(sa.text("DELETE FROM eid_fund_shareclass_fee "
+                             "WHERE FUND_CODE=:c AND FEE_TYPE=:t"),
+                     {"c": code, "t": ft})
     insert_rows(conn, t_shareclass_fee, rows,
                 update_cols=["RATE", "FIXED_AMT", "SOURCE_ANN_ID"])
     return len(rows)
