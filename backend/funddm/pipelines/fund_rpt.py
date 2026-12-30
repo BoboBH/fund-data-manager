@@ -227,26 +227,46 @@ class EidFundRptPipeline(DocumentPipeline):
                      'fundShortName': '', 'startUploadDate': start_date,
                      'endUploadDate': end_date}
             start, rows, retries = 0, [], 0
+            lost = 0
             total = None
+            block_waits = 0
             while True:
-                params = build_ao(extra, start=start, length=100,
+                params = build_ao(extra, start=start, length=50,
                                   icolumns=len(_COLS), mdata_props=_COLS)
                 res = self.client.get(_XBRL_SEARCH, params)
                 data = json.loads(res.content.decode("utf-8", errors="replace"))
                 total = int(data.get("iTotalDisplayRecords") or 0)
                 batch = data.get("aaData") or []
+                if total == 0 and block_waits < 8:
+                    # 整窗封锁形态(total=0, 数小时前同查询 13,219): EID 自适应
+                    # 反爬分钟级抖动 → 长等待等待解封(单请求探针可通过而扫描被
+                    # 封的形态 2026-12-30 反复实证), 台账防重保证不重不漏
+                    block_waits += 1
+                    log.warning("window scan 整窗封锁等待 %d/8: code=%s (120s)",
+                                block_waits, code)
+                    time.sleep(120)
+                    continue
                 if not batch and start < total and retries < 5:
-                    # 返空守卫: 未到末页却空页 = EID 服务端异常形状(已知特性)
-                    # → 退避重试同页(2026-12-30 全市场首扫 16:19 首页即空实证)
+                    # 返空守卫: 未到末页却空页 = 页长钳 20/间歇返空 → 退避重试
                     retries += 1
                     log.warning("window scan 空页重试 %d: code=%s start=%d/%s",
                                 retries, code, start, total)
                     time.sleep(60)
                     continue
+                if not batch:
+                    if start >= total or total == 0:
+                        break                        # 正常扫完(或无数据)
+                    lost += min(50, total - start)   # 重试耗尽仍空 → 跳页前进,
+                    log.warning("window scan 跳页: start=%d total=%s (累计丢失~%d)",
+                                start, total, lost)  # 丢失范围下轮重扫自愈
+                    start += 50
+                    if start >= total:
+                        break
+                    continue
                 retries = 0
                 rows.extend(batch)
                 start += len(batch)
-                if not batch or start >= total:
+                if start >= total:
                     break
             return rows
 
