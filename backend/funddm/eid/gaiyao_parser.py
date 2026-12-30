@@ -243,123 +243,148 @@ _FEE_NAME_TYPE["超额收益"] = 3
 _FEE_TOKEN = re.compile(
     r"(赎回费|申购费|认购费|销售服务费|超额收益费?|超额收益|同上)"
     r"|(个人投资者|机构投资者)"
-    r"|((?:\d+(?:\.\d+)?天|N)\s*<\s*N(?:\s*≤\s*\d+(?:\.\d+)?天)?"
-    r"|N\s*[≥≤<]\s*\d+(?:\.\d+)?天"
-    r"|\d+(?:\.\d+)?天\s*≤\s*N(?:\s*≤\s*\d+(?:\.\d+)?天)?"
-    r"|M\s*<\s*[\d,]+(?:\.\d+)?万?元?"
+    r"|((?:\d+(?:\.\d+)?[天年]|N)\s*[<≤]\s*N(?:\s*[≤<]\s*\d+(?:\.\d+)?[天年])?"
+    r"|N\s*[≥≤<]\s*\d+(?:\.\d+)?[天年]"
+    r"|\d+(?:\.\d+)?[天年]\s*[≤<]\s*N(?:\s*[≤<]\s*\d+(?:\.\d+)?[天年])?"
+    r"|M\s*[<≤]\s*[\d,]+(?:\.\d+)?万?元?"
     r"|M\s*≥\s*[\d,]+(?:\.\d+)?万?元?"
-    r"|[\d,]+(?:\.\d+)?万?元?\s*≤\s*M(?:\s*<\s*[\d,]+(?:\.\d+)?万?元?)?)"
+    r"| ?[\d,]+(?:\.\d+)?万?元?\s*[≤<]\s*M(?:\s*[≤<]\s*[\d,]+(?:\.\d+)?万?元?)?)"
     r"|(\d+(?:\.\d+)?\s*%)"
-    r"|((?:每笔)?\s*[\d,]+(?:\.\d+)?\s*元)"
+    r"|((?:每笔)?\s*[\d,]+(?:\.\d+)?\s*元(?:\s*/笔|\s*每笔)?)"
 )
 
 
-def _tier_range(s: str) -> tuple | None:
-    """期限阶梯串('0天<N≤6天'/'N≥7天'/'7天≤N≤29天'/'N≤30天') → (min, max)。"""
-    m = re.match(r"(\d+(?:\.\d+)?)天<N≤(\d+(?:\.\d+)?)天", s)
+def _tier_range(s: str) -> tuple:
+    """期限阶梯串 → (单位, 下限, 上限): 天('0天<N≤6天'/'N≥7天'/…)=1;
+    年('N≤1年'/'1年<N≤3年'/'5年<N')=2。无法识别 → (None, None, None)。"""
+    m = (re.match(r"(\d+(?:\.\d+)?)天\s*<\s*N(?:\s*≤\s*(\d+(?:\.\d+)?)天)?", s)
+         or re.match(r"N\s*≥\s*(\d+(?:\.\d+)?)天", s)
+         or re.match(r"(\d+(?:\.\d+)?)天\s*≤\s*N(?:\s*≤\s*(\d+(?:\.\d+)?)天)?", s)
+         or re.match(r"N\s*[≤<]\s*(\d+(?:\.\d+)?)天", s))
     if m:
-        return float(m.group(1)), float(m.group(2))
-    m = re.match(r"(\d+(?:\.\d+)?)天≤N≤(\d+(?:\.\d+)?)天", s)
+        lo = float(m.group(1))
+        hi = (float(m.group(2)) if m.lastindex == 2 and m.group(2) else None)
+        return 1, lo, hi
+    m = (re.match(r"(\d+(?:\.\d+)?)年\s*[<≤]\s*N(?:\s*[≤<]\s*(\d+(?:\.\d+)?)年)?", s)
+         or re.match(r"N\s*[≤<]\s*(\d+(?:\.\d+)?)年", s)
+         or re.match(r"N\s*≥\s*(\d+(?:\.\d+)?)年", s))
     if m:
-        return float(m.group(1)), float(m.group(2))
-    m = re.match(r"N≥(\d+(?:\.\d+)?)天", s)
-    if m:
-        return float(m.group(1)), None
-    m = re.match(r"N[≤<](\d+(?:\.\d+)?)天", s)
-    if m:
-        return 0.0, float(m.group(1))
-    return None
+        lo = float(m.group(1))
+        hi = (float(m.group(2)) if m.lastindex == 2 and m.group(2) else None)
+        return 2, lo, hi
+    return None, None, None
 
 
 def _fee_tiers(text: str | None) -> list[dict]:
     """概要「(一)基金销售相关费用」阶梯块 → 费率阶梯行列表。
     每行: {fee_type, investor_type, tier_unit, tier_min, tier_max,
            amt_min, amt_max, rate, fixed_amt}。
-    版式(000032 T份额概要实证): 每视觉行以投资者单元格收尾——
-    [级别|期限|费率|个人投资者][期限|费率|同上]…; 同上=承前投资者;
-    无投资者列的表(基金级)整块末尾一次落地 investor=0。无费率档不产行
-    (宁缺勿脏); 无该块 → 空列表。"""
+    费用类型归属: 每档费率的 fee_type = 区域内【距离最近的费用名标签】
+    (申购费/赎回费, 前后均可)——兼容标签前置(000032)/后置(519692)/
+    中置(PyMuPDF cell order)全部版式。无费率档不产行(宁缺勿脏);
+    无该块 → 空列表。"""
     c = compact(text or "")
     i0 = c.find("基金销售相关费用")
     i1 = c.find("基金运作相关费用", i0 + 1) if i0 >= 0 else -1
     if i0 < 0 or i1 <= i0:
         return []
-    region = c[i0:i1].split("注：")[0]
-    rows: list[dict] = []
-    seen: set = set()
-    buf: list[dict] = []          # 本视觉行的阶梯档(费率可能后置)
-    cur_type = None
-    last_inv = 0
-
-    def _flush(investor: int):
-        nonlocal buf
-        for base in buf:
-            if base.get("fee_type") is None:
-                continue          # 费用名未定(版式变体: 阶梯行先于费用名) → 宁缺勿脏
-            if base.get("rate") is None and base.get("fixed_amt") is None:
-                continue          # 无费率档 → 宁缺勿脏
-            row = dict(base)
-            row["investor_type"] = investor
-            key = json.dumps(row, sort_keys=True, default=str)
-            if key not in seen:
-                seen.add(key)
-                rows.append(row)
-        buf = []
-
+    region = (c[i0:i1].split("注：")[0]
+              .replace("＜", "<").replace("＞", ">")
+              .replace("（", "(").replace("）", ")"))
+    # ---- 扫描: 费用名(位置/类型) 与 费率阶梯档(位置/区间/费率/固定) ----
+    pairs: list[dict] = []       # 阶梯档: {pos, range, rate, fixed, inv}
+    names: list[tuple] = []      # (pos, fee_type)
+    cur_inv = 0
+    pend = None                  # (amt_min, amt_max, tier_unit, tier_min, tier_max)
+    pend_is_amt = False
     for m in _FEE_TOKEN.finditer(region):
         name, inv_t, rng, rate_t, fixed_t = m.groups()
         if name:
-            _flush(last_inv)
-            if name != "同上":
-                cur_type = _FEE_NAME_TYPE.get(name)
+            ft = _FEE_NAME_TYPE.get(name)
+            if ft is not None:
+                names.append((m.start(), ft))
             continue
         if inv_t:
-            _flush({"个人投资者": 1, "机构投资者": 2}[inv_t])
-            last_inv = _FEE_NAME_TYPE and {"个人投资者": 1, "机构投资者": 2}[inv_t]
+            cur_inv = {"个人投资者": 1, "机构投资者": 2}[inv_t]
             continue
         if rng:
-            base = {"fee_type": cur_type, "tier_unit": None}
-            m_amt = (re.fullmatch(r"M\s*<\s*([\d,]+(?:\.[\d]+)?)万?元?", rng)
+            if pend:
+                pairs.append({"pos": m.start(), "inv": cur_inv, **pend})
+            m_amt = (re.fullmatch(r"M\s*[≤<]\s*([\d,]+(?:\.[\d]+)?)万?元?", rng)
                      or re.fullmatch(r"M\s*≥\s*([\d,]+(?:\.[\d]+)?)万?元?", rng)
-                     or re.fullmatch(r"([\d,]+(?:\.[\d]+)?)万?元?\s*≤\s*M\s*<\s*"
-                                     r"([\d,]+(?:\.[\d]+)?)万?元?", rng))
+                     or re.fullmatch(r"([\d,]+(?:\.[\d]+)?)万?元?\s*[≤<]\s*M\s*[≤<]\s*([\d,]+(?:\.[\d]+)?)万?元?", rng))
             if m_amt:
                 v1 = float(m_amt.group(1).replace(",", "")) * 10000
                 v2 = (float(m_amt.group(2).replace(",", "")) * 10000
                       if m_amt.lastindex == 2 and m_amt.group(2) else None)
-                if "≥" in rng:                       # M≥X万 → 金额下限
-                    base.update({"amt_min": v1})
-                elif v2 is not None:                 # X≤M<Y → 金额区间
-                    base.update({"amt_min": v1, "amt_max": v2})
-                else:                                # M<X万 → 金额上限
-                    base.update({"amt_max": v1})
+                pend = {"amt_min": v1, "amt_max": v2, "tier_unit": 0,
+                        "tier_min": 0, "tier_max": None}
+                pend_is_amt = True
             else:
-                lo, hi = _tier_range(rng.replace(" ", "")) or (None, None)
-                base.update({"tier_unit": 1, "tier_min": lo, "tier_max": hi})
-            buf.append(base)
+                m_tier = _tier_range(rng.replace(" ", ""))
+                if m_tier:
+                    pend = {"tier_unit": m_tier[0], "tier_min": m_tier[1],
+                            "tier_max": m_tier[2], "amt_min": 0, "amt_max": None}
+                    pend_is_amt = False
+                else:
+                    pend = None
+                    pend_is_amt = False
             continue
-        if rate_t and buf:
-            buf[-1]["rate"] = float(rate_t.replace("%", "").strip())
+        if rate_t and pend is not None:
+            pend["rate"] = float(rate_t.replace("%", "").strip())
+            pairs.append({"pos": m.start(), "inv": cur_inv, **pend})
+            pend = None
             continue
-        if fixed_t and buf:
-            mm = re.search(r"([\d,]+(?:\.[\d]+)?)\s*元", fixed_t)
-            buf[-1]["fixed_amt"] = (float(mm.group(1).replace(",", ""))
-                                    if mm else None)
+        if fixed_t and pend is not None:
+            mm = re.search(r"([\d,]+(?:\.[\d]+)?)", fixed_t)
+            pend["fixed_amt"] = (float(mm.group(1).replace(",", "")) if mm else None)
+            pairs.append({"pos": m.start(), "inv": cur_inv, **pend})
+            pend = None
             continue
-    _flush(last_inv)
-
-    # 超额收益费(浮动费率基金, 如有): 披露于运作相关费用块——
-    # 「…超额收益…X%」首个命中率 → FEE_TYPE=3 一行(000032 语料无此费=不产行)
-    i2 = c.find("基金运作相关费用", i0 + 1) if i0 >= 0 else -1
-    if i2 >= 0:
-        tail = c[i2:i2 + 1500]
-        m3 = re.search(r"超额收益[^0-9%]{0,30}(\d+(?:\.\d+)?)\s*%", tail)
-        if m3:
-            rows.append({"fee_type": 3, "investor_type": 0, "tier_unit": None,
-                         "tier_min": None, "tier_max": None,
-                         "rate": float(m3.group(1))})
-
+    if pend is not None:
+        pairs.append({"pos": m.start() if 'm' in dir() else 0, "inv": cur_inv, **pend})
+    # ---- 费用类型归属: 每档 → 最近的费用名标签 ----
+    TYPE = {1: "申购费", 2: "赎回费", 3: "超额收益费", 4: "销售服务费"}
+    rows: list[dict] = []
+    for x in pairs:
+        if x.get("rate") is None and x.get("fixed_amt") is None:
+            continue
+        pos = x["pos"]
+        ft = None
+        best_d = 10**9
+        for npos, nft in names:
+            d = abs(npos - pos)
+            if d < best_d:
+                best_d = d
+                ft = nft
+        if ft is None:
+            ft = 1 if x.get("amt_min") or x.get("amt_max") else 2
+        rows.append({"fee_type": ft, "investor_type": x["inv"],
+                     "tier_unit": x["tier_unit"], "tier_min": x["tier_min"],
+                     "tier_max": x["tier_max"], "amt_min": x["amt_min"],
+                     "amt_max": x["amt_max"], "rate": x.get("rate"),
+                     "fixed_amt": x.get("fixed_amt")})
     return rows
+
+
+_INCEPT_ADD = re.compile(
+    r"(\d{4})年(\d{1,2})月(\d{1,2})日\s*起[^。]{0,30}增设\s*([^。.,，\n]{2,40}?)(?:[。.]|\n|$)"
+)
+
+
+def _parse_incept_additions(text: str | None) -> list[dict]:
+    """概要增设叙述 → [{date, class_name_suffix}]。
+    '注：2026年11月30日起，本基金增设易方达信用债债券T' → T份额增设于
+    2026-11-30; 用于修正多份额基金后增设类别的 inception_date
+    (000032 T份额 030524 实证)。"""
+    c = compact(text or "")
+    out = []
+    for m in _INCEPT_ADD.finditer(c):
+        iso = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+        suffix = m.group(4).strip()
+        if suffix:
+            out.append({"date": iso, "class_name_suffix": suffix})
+    return out
 
 
 def parse_gaiyao(text: str | None) -> dict:
@@ -370,4 +395,5 @@ def parse_gaiyao(text: str | None) -> dict:
     out.update(_sections(c))
     out.update(_fees(c))
     out["FEE_TIERS"] = _fee_tiers(text)
+    out["INCEPT_ADDITIONS"] = _parse_incept_additions(text)
     return out

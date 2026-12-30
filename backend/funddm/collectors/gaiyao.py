@@ -252,6 +252,14 @@ def apply_gaiyao_result(conn, parsed: dict, main_code: str | None = None,
     state = _upsert_fund_info(conn, main_code, parsed, fid) if main_code else "noop"
     fee_rows = _upsert_fund_fee(conn, parsed.get("FEE_TIERS") or [],
                                 main_code, class_code, ann_id)
+    # 增设份额 INCEPTION_DATE(概要增设叙述 → 该份额成立/增设日期,
+    # 用户 2026-12-27 指定; 无增设叙述 → 不触碰, 用户自其他数据源补)
+    for a in (parsed.get("INCEPT_ADDITIONS") or []):
+        cc = parsed.get("CLASS_CODE") or class_code
+        if cc:
+            conn.execute(sa.text(
+                "UPDATE eid_fund_shareclass_info SET INCEPTION_DATE=:d "
+                "WHERE CODE=:c"), {"d": a["date"], "c": cc})
     return {"class_code": class_code, "fund_updated": state != "noop",
             "fee_rows": fee_rows}
 
