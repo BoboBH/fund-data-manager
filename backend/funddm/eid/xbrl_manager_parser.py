@@ -76,7 +76,7 @@ class _RowCollector(HTMLParser):
 
     def _flush_row(self) -> None:
         if self._buf is not None:  # 未闭合单元格随行冲刷
-            self._cells.append(re.sub(r"\s+", "", "".join(self._buf)))
+            self._cells.append(re.sub(r"\s+", " ", "".join(self._buf)).strip())
             self._buf = None
         if self._cells:
             self.rows.append(self._cells)
@@ -87,12 +87,12 @@ class _RowCollector(HTMLParser):
             self._flush_row()
         elif tag in ("td", "th"):
             if self._buf is not None:  # 上一格未闭合(坏 HTML): 先收格
-                self._cells.append(re.sub(r"\s+", "", "".join(self._buf)))
+                self._cells.append(re.sub(r"\s+", " ", "".join(self._buf)).strip())
             self._buf = []
 
     def handle_endtag(self, tag):
         if tag in ("td", "th") and self._buf is not None:
-            self._cells.append(re.sub(r"\s+", "", "".join(self._buf)))
+            self._cells.append(re.sub(r"\s+", " ", "".join(self._buf)).strip())
             self._buf = None
         elif tag == "tr":
             self._flush_row()
