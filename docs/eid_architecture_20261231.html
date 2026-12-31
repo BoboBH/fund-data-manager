@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EID 数据采集 — 整体架构与 eid_xxx 源表详表（2026-12-31）</title>
+<style>
+  :root { --ink:#1c2733; --sub:#5a6a7a; --line:#d9e1e8; --bg:#f6f8fa; --blue:#2f6fa3;
+          --green:#2e8b57; --amber:#b8860b; --red:#b03a2e; --purple:#7d5ba6; --card:#fff; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--ink);
+         font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif; font-size:14px; line-height:1.65; }
+  .wrap { max-width:1160px; margin:0 auto; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  h2 { font-size:18px; margin:36px 0 12px; padding-bottom:6px; border-bottom:2px solid var(--line); }
+  h3 { font-size:15px; margin:18px 0 8px; color:var(--blue); }
+  .meta { color:var(--sub); font-size:12.5px; margin-bottom:16px; }
+  table { border-collapse:collapse; width:100%; background:var(--card); font-size:12.8px; }
+  th, td { border:1px solid var(--line); padding:5px 9px; text-align:left; vertical-align:top; }
+  th { background:#eef3f7; white-space:nowrap; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:12px 0; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .kpi .num { font-size:24px; font-weight:700; color:var(--blue); }
+  .kpi .lab { color:var(--sub); font-size:12px; }
+  .tag { display:inline-block; padding:1px 9px; border-radius:10px; font-size:12px; font-weight:600; white-space:nowrap; }
+  .t-green { background:#e3f2e9; color:var(--green); } .t-blue { background:#e6eef5; color:var(--blue); }
+  .t-amber { background:#f5ecd7; color:var(--amber); } .t-red { background:#f7e3e0; color:var(--red); }
+  .t-purple { background:#efe7f6; color:var(--purple); } .t-gray { background:#e8ecef; color:var(--sub); }
+  code { background:#eef2f5; padding:1px 5px; border-radius:4px; font-size:12px; font-family:Consolas,monospace; }
+  pre { background:#22303c; color:#dce6ee; padding:12px 16px; border-radius:8px; overflow-x:auto; font-size:12px; line-height:1.5; }
+  pre code { background:none; color:inherit; padding:0; }
+  .figure { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; }
+  .figure svg { width:100%; height:auto; display:block; }
+  .figcap { text-align:center; color:var(--sub); font-size:12.5px; padding:6px 0 2px; }
+  .flowbox { fill:#eef3f8; stroke:var(--blue); stroke-width:1.3; }
+  .flowbox2 { fill:#e9f4ec; stroke:var(--green); stroke-width:1.3; }
+  .flowbox3 { fill:#fdf6e3; stroke:var(--amber); stroke-width:1.3; }
+  .flowbox4 { fill:#f2e9f5; stroke:var(--purple); stroke-width:1.3; }
+  .flowtxt { font-size:13px; fill:var(--ink); font-weight:600; }
+  .flowsub { font-size:11px; fill:var(--sub); }
+  .arr { stroke:#8aa0b4; stroke-width:1.6; fill:none; marker-end:url(#arrow); }
+  .small { font-size:12.3px; color:var(--sub); }
+  .bar { height:11px; border-radius:6px; background:#e8eef3; overflow:hidden; min-width:80px; }
+  .bar > i { display:block; height:100%; border-radius:6px; background:var(--green); }
+  .prob { border-left:4px solid var(--line); padding:9px 13px; margin:9px 0; background:var(--card);
+          border-radius:0 8px 8px 0; border-top/right/bottom:1px solid var(--line); }
+  .prob { border-top:1px solid var(--line); border-right:1px solid var(--line); border-bottom:1px solid var(--line); }
+  .prob.p1 { border-left-color:var(--red); } .prob.p2 { border-left-color:var(--amber); }
+  .prob.p0 { border-left-color:var(--blue); } .prob.p3 { border-left-color:var(--green); }
+  .prob b:first-child { font-size:14px; }
+  ul { margin:5px 0; padding-left:20px; } li { margin:2px 0; }
+  .ok { color:var(--green); font-weight:700; } .bad { color:var(--red); font-weight:700; }
+  .warn { color:var(--amber); font-weight:700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>EID 数据采集 — 整体架构与 eid_xxx 源表详表</h1>
+<div class="meta">fund-data-manager · 数据截至 2026-12-31（库表实测） · 数据源：eid.csrc.gov.cn/fund（证监会资本市场电子化信息披露平台）+ 天天基金(em_ 前缀旁路) · 前版：<a href="eid_pipeline_overview_20261220.html">eid_pipeline_overview_20261220.html</a></div>
+
+<!-- ============ KPI ============ -->
+<div class="cards">
+  <div class="kpi"><div class="num">660,511</div><div class="lab">eid_fund_nav 净值行<br>15,708 基金 · 2025-01-08~12-18</div></div>
+  <div class="kpi"><div class="num">58,816</div><div class="lab">eid_bulletin 公告索引<br>127 类型码 · 2025-05~12-18</div></div>
+  <div class="kpi good"><div class="num">6,579</div><div class="lab">分红事件行 · XBRL 源 97%<br>NULL 仅 16 行</div></div>
+  <div class="kpi good"><div class="num">4,855</div><div class="lab">经理变更解析行<br>XBRL 源 98% · HIGH 4,837</div></div>
+  <div class="kpi"><div class="num">31,454</div><div class="lab">份额主档 · 15,873 基金族</div></div>
+  <div class="kpi"><div class="num">18</div><div class="lab">注册任务 · 8 条调度链<br>(容器内常驻调度器)</div></div>
+</div>
+
+<!-- ============ 一. 分层架构 ============ -->
+<h2>一、整体架构（六层 + 控制平面）</h2>
+<div class="figure">
+<svg viewBox="0 0 1120 620" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+    <path d="M0,0 L10,5 L0,10 z" fill="#8aa0b4"/></marker></defs>
+
+  <rect class="flowbox" x="16" y="16" width="200" height="76" rx="8"/>
+  <text class="flowtxt" x="116" y="42" text-anchor="middle">L0 EID 平台</text>
+  <text class="flowsub" x="116" y="60" text-anchor="middle">DataTables 检索 / 详情 / XBRL 实例视图</text>
+  <text class="flowsub" x="116" y="76" text-anchor="middle">advanced_search_xbrl.do(实例发现)</text>
+
+  <rect class="flowbox" x="252" y="16" width="210" height="76" rx="8"/>
+  <text class="flowtxt" x="357" y="42" text-anchor="middle">L1 采集层 EidClient</text>
+  <text class="flowsub" x="357" y="60" text-anchor="middle">LocalRateLimiter 4.5~7.5s/请求</text>
+  <text class="flowsub" x="357" y="76" text-anchor="middle">重试×3 · 端点退避 · 健康簿记</text>
+
+  <rect class="flowbox2" x="498" y="16" width="200" height="76" rx="8"/>
+  <text class="flowtxt" x="598" y="42" text-anchor="middle">L1.5 原始区 RawStore</text>
+  <text class="flowsub" x="598" y="60" text-anchor="middle">字节原样 + meta sidecar + SHA256</text>
+  <text class="flowsub" x="598" y="76" text-anchor="middle">data/raw/{域}/{键} · 可重放可审计</text>
+
+  <rect class="flowbox3" x="734" y="16" width="180" height="76" rx="8"/>
+  <text class="flowtxt" x="824" y="42" text-anchor="middle">L2 解析层 Pipeline</text>
+  <text class="flowsub" x="824" y="60" text-anchor="middle">DocumentPipeline 基类(流程)</text>
+  <text class="flowsub" x="824" y="76" text-anchor="middle">子类业务: XBRL 优先/PDF 兜底</text>
+
+  <rect class="flowbox" x="16" y="130" width="200" height="70" rx="8"/>
+  <text class="flowtxt" x="116" y="156" text-anchor="middle">L2' 实例发现路由</text>
+  <text class="flowsub" x="116" y="174" text-anchor="middle">advanced_search_xbrl.do 按码+日期</text>
+  <text class="flowsub" x="116" y="190" text-anchor="middle">→ XBRL uploadInfoId 回填 bulletin</text>
+
+  <rect class="flowbox4" x="16" y="256" width="898" height="132" rx="8"/>
+  <text class="flowtxt" x="465" y="282" text-anchor="middle">L3 落地层（MySQL funddm · 无转换原样/解析结果 · 用户 ETL 做快照转换）</text>
+  <text class="flowsub" x="40" y="308">宇宙: eid_fund_registry / eid_fund_info / eid_fund_shareclass_info</text>
+  <text class="flowsub" x="40" y="326">净值: eid_fund_nav   公告索引: eid_bulletin</text>
+  <text class="flowsub" x="40" y="344">事件: eid_event_dividend / _manager / _fee / _split</text>
+  <text class="flowsub" x="40" y="362">公告落地: eid_fund_manager_change_ann / eid_fund_subs_ann   主档: eid_fund_manager_info / eid_fund_mgmt_company</text>
+  <text class="flowsub" x="620" y="308">台账/簿记: eid_process_log / eid_crawl_batch /</text>
+  <text class="flowsub" x="620" y="326">eid_raw_fetch_catalog / eid_endpoint_health / t_task_run</text>
+  <text class="flowsub" x="620" y="344">旁路(天天基金): em_fund_nav 50,799 / em_fund_div 6,594</text>
+  <text class="flowsub" x="620" y="362">试验: pimco_* </text>
+
+  <rect class="flowbox2" x="300" y="424" width="330" height="60" rx="8"/>
+  <text class="flowtxt" x="465" y="448" text-anchor="middle">L4 用户 master 库 ETL（本项目外）</text>
+  <text class="flowsub" x="465" y="466" text-anchor="middle">eid_ 原样 → 研究用快照/因子表</text>
+
+  <!-- 控制平面 -->
+  <rect class="flowbox4" x="940" y="130" width="164" height="258" rx="8"/>
+  <text class="flowtxt" x="1022" y="154" text-anchor="middle">控制平面</text>
+  <text class="flowsub" x="1022" y="174" text-anchor="middle">FastAPI :8100 (v1.1)</text>
+  <text class="flowsub" x="1022" y="190" text-anchor="middle">/tasks start·stop·logs</text>
+  <text class="flowsub" x="1022" y="206" text-anchor="middle">/schedules 链观测</text>
+  <text class="flowsub" x="1022" y="226" text-anchor="middle">调度器 8 链常驻(容器)</text>
+  <text class="flowsub" x="1022" y="242" text-anchor="middle">FUND_DM_SCHEDULER=1</text>
+  <text class="flowsub" x="1022" y="262" text-anchor="middle">并发池 ≤4 进程</text>
+  <text class="flowsub" x="1022" y="278" text-anchor="middle">同名互斥 + EM(em_*)互斥</text>
+  <text class="flowsub" x="1022" y="294" text-anchor="middle">t_task_run 运行台账</text>
+  <text class="flowsub" x="1022" y="314" text-anchor="middle">日志尾部 stats 解析</text>
+  <text class="flowsub" x="1022" y="334" text-anchor="middle">mysql GET_LOCK 备用</text>
+  <text class="flowsub" x="1022" y="354" text-anchor="middle">(跨端单飞行, 见已知问题)</text>
+
+  <line class="arr" x1="216" y1="54" x2="250" y2="54"/>
+  <line class="arr" x1="462" y1="54" x2="496" y2="54"/>
+  <line class="arr" x1="698" y1="54" x2="732" y2="54"/>
+  <line class="arr" x1="116" y1="94" x2="116" y2="128"/>
+  <line class="arr" x1="116" y1="202" x2="116" y2="254"/>
+  <line class="arr" x1="824" y1="94" x2="824" y2="130"/>
+  <line class="arr" x1="824" y1="130" x2="824" y2="254"/>
+  <text class="flowsub" x="832" y="200">落地</text>
+  <line class="arr" x1="540" y1="390" x2="465" y2="422"/>
+  <text class="flowsub" x="548" y="410">ETL 消费</text>
+  <line class="arr" x1="1022" y1="390" x2="950" y2="470"/>
+  <text class="flowsub" x="958" y="455">start/stop 宿主机视角任务</text>
+</svg>
+<div class="figcap">图 1 · 六层架构 + 控制平面（调度器在容器内常驻；API 可从宿主机/容器两侧启停任务）</div>
+</div>
+
+<!-- ============ 二. 数据源清单 ============ -->
+<h2>二、数据源清单（端点 → 采集器 → 产出）</h2>
+<table>
+<tr><th>端点</th><th>用途</th><th>调用方(采集器/管线)</th><th>产出落点</th><th>状态</th></tr>
+<tr><td><code>/fund/disclose/publicDailyReportData.json</code></td><td>每日净值快照(全市场)</td><td>bootstrap-funds (nav_daily 任务)</td><td>registry/info/nav + 宇宙引导</td><td><span class="tag t-amber">页宽钳20行/页 → 日常弃用, 仅宇宙引导</span></td></tr>
+<tr><td><code>/fund/disclose/getPublicFundJZInfoMore.do</code></td><td>净值窗口检索</td><td>nav-catchup (nav_catchup 任务)</td><td>eid_fund_nav</td><td><span class="tag t-green">主路径(单日循环 300行/页)</span></td></tr>
+<tr><td><code>/fund/disclose/advanced_search_report.do</code></td><td>公告检索(全类型码)</td><td>bulletin-daily / 各事件管线扫描</td><td>eid_bulletin</td><td><span class="tag t-green">正常</span></td></tr>
+<tr><td><code>/fund/disclose/advanced_search_xbrl.do</code></td><td><b>XBRL 公告检索</b>(码+日期, 返回实例id)</td><td>xbrl_ids.backfill_xbrl_ids</td><td>eid_bulletin.XBRL_INSTANCE_ID 回填</td><td><span class="tag t-green">实例发现路由</span></td></tr>
+<tr><td><code>/fund/disclose/instance_html_view.do?instanceid=</code></td><td>XBRL 实例 HTML</td><td>manager_change / dividend / fund_rpt 管线, xbrl_backlog</td><td>raw xbrl_instance + 各解析表</td><td><span class="tag t-green">XBRL 优先源</span></td></tr>
+<tr><td><code>/xbrl/REPORT/HTML/{年}/{码}/CN_{机构}_{基金}_{码}_{序号}/同名.html</code></td><td>XBRL 实例(名字路由)</td><td>dividend 管线辅路径</td><td>同上</td><td><span class="tag t-gray">辅路径(目录列举 403)</span></td></tr>
+<tr><td><code>/fund/disclose/instance_show_pdf_id.do?instanceid=</code></td><td>公告 PDF</td><td>pdf-backlog / 各管线 ensure_pdf</td><td>raw document_pdf + PDF_PATH 回填</td><td><span class="tag t-green">正常</span></td></tr>
+<tr><td><code>/fund/disclose/fund_detail.do?fundId=</code></td><td>基金详情页</td><td>fund-info-backfill</td><td>eid_fund_info(FULL 化)</td><td><span class="tag t-green">正常</span></td></tr>
+<tr><td><code>/fund/disclose/validate_fund.do</code></td><td>基金码→EID fundId</td><td>详情/定向采集前置</td><td>映射缓存</td><td><span class="tag t-green">正常</span></td></tr>
+<tr><td><code>/fund/disclose/fund_compay_affiche.do</code> 等</td><td>公司公告/托管人/经理页</td><td>manager_info / mgmt_company 采集</td><td>eid_fund_manager_info / eid_fund_mgmt_company</td><td><span class="tag t-amber">覆盖薄(见问题⑤)</span></td></tr>
+<tr><td>天天基金 f10 系列端点</td><td>EM 净值/分红/拆分(旁路源)</td><td>em_nav_daily / em_div_daily / em_split_daily / em_*_history</td><td>em_fund_nav / em_fund_div</td><td><span class="tag t-purple">旁路运行中</span></td></tr>
+</table>
+
+<!-- ============ 三. 调度时刻表 ============ -->
+<h2>三、调度与任务控制（容器内常驻调度器 + API）</h2>
+<p>容器内常驻 APScheduler（<code>FUND_DM_SCHEDULER=1</code>），<b>8 条串行链</b>全部 Asia/Shanghai：链内前一任务退出才启动下一个；全局单飞行被占时以 60s 间隔等待至多 30 分钟，超时记 <code>SKIPPED_BUSY</code> 链继续；单任务失败不中断链；容器重启错过的触发点 6 小时宽限补跑（misfire_grace_time）。</p>
+<table>
+<tr><th>链名</th><th>时刻</th><th>串行任务序列</th><th>说明</th></tr>
+<tr><td>em_div_split_2200</td><td>22:00</td><td>em_div_daily(10) → em_split_daily(10)</td><td>EM 分红/拆分 T±7 窗口</td></tr>
+<tr><td>nav_eid_em_2300</td><td>23:00</td><td>nav_catchup(T-1..T) → em_nav_daily(T) → em_nav_daily(T-1)</td><td>净值双源收敛（EM 惯例 T+1 晚才齐）</td></tr>
+<tr><td>nav_eid_em_0500</td><td>05:00</td><td>nav_catchup(T-2..T-1) → em_nav_daily(T-1) → em_nav_daily(T-2)</td><td>晨间补漏</td></tr>
+<tr><td>bulletin_index</td><td><b>07:00 / 19:00</b></td><td>bulletin_daily(T-2) → (T-1) → (T) 各单日</td><td>公告索引全类型码——<b>一切事件流的根</b>；一天两次=当日公告当晚入库+异常页 19:00 自愈</td></tr>
+<tr><td>manager_change_0800</td><td>08:00</td><td>manager_change_pipeline(days=10)</td><td>经理变更 T-10 窗口</td></tr>
+<tr><td>gaiyao_1000</td><td>10:00</td><td>gaiyao_pipeline(days=10)</td><td>概要更新 T-10 窗口</td></tr>
+<tr><td>dividend_1115</td><td><b>11:15 / 15:00</b></td><td>dividend_pipeline(days=10)</td><td>分红解析兜当日与隔夜积压</td></tr>
+<tr><td>subs_1200</td><td>12:00</td><td>subs_pipeline(days=10)</td><td>申赎三码 FC190090/100/110</td></tr>
+</table>
+<p class="small">交易日口径：chinese_calendar 工作日−法定假日（节假日误判仅多拉一次空快照，无害）。API 额外提供手动启停（宿主机/容器均可调 <code>http://localhost:8100</code>），并发池 ≤4 进程、同名互斥、EM(em_*) 互斥，状态落 <code>t_task_run</code>。</p>
+
+<!-- ============ 四. eid_xxx 源表详表 ============ -->
+<h2>四、eid_xxx 源表：数据源与详细流程（核心章节）</h2>
+<p class="small">通用语义：所有表含 TIME_ADD/TIME_UPDATE 双时间戳；写入走 ODKU(ON DUPLICATE KEY UPDATE) 或"先删后插"，天然幂等可重放；无物理外键（逻辑外键见字段注释）。</p>
+
+<!-- 4.1 宇宙三表 -->
+<div class="card">
+<h3 style="margin-top:0">4.1 宇宙三表（谁在市场上）</h3>
+<table>
+<tr><th style="width:150px">表</th><th>eid_fund_registry（基金族注册）</th><th>eid_fund_info（基金基础信息）</th><th>eid_fund_shareclass_info（份额主档）</th></tr>
+<tr><td>行数</td><td class="num">15,873 族</td><td class="num">15,230</td><td class="num">31,454 份额</td></tr>
+<tr><td>数据源</td><td colspan="3">① 每日净值快照解析（nav_rows_to_db 首见注册，fundId=族键）② 详情页 fund_detail.do（FULL 化）③ 概要公告（富集列）</td></tr>
+<tr><td>写入流程</td><td>nav-catchup/bootstrap → 解析 aaData → 首见 (EID_FUND_ID) 建 registry+info 骨架行（INFO_STATUS=SKELETON）→ ODKU 仅更新 FUND_NAME（TRACK_FLAG 人工置 0 永不被覆盖）</td><td>骨架由 ① 建立且<b>只更新 SHORT_NAME</b>；详情页由 fund-info-backfill 补齐（FULL_NAME/成立日/托管人/费率→INFO_STATUS=FULL）；概要富集列由 gaiyao 管线写（见问题③）</td><td>shareclass-refresh 扫 raw nav_snapshot 全量 JSON 聚合（无 HTTP）→ 按份额 CODE 重建主档；每份额含族键/类别码/成立日/费率/申赎状态等</td></tr>
+<tr><td>UK / 幂等</td><td>EID_FUND_ID</td><td>EID_FUND_ID</td><td>CODE（份额交易代码）</td></tr>
+<tr><td>当前覆盖</td><td colspan="3">info: FULL 8,193+ / SKELETON ~7,400（backfill 逐夜推进）；概要富集列≈0%（事故清空后待重建，见问题③）；shareclass 费率/申赎状态 15%（依赖 ④b/④a 流程）</td></tr>
+</table>
+</div>
+
+<!-- 4.2 净值 -->
+<div class="card">
+<h3 style="margin-top:0">4.2 eid_fund_nav（净值 · 660,511 行 · 15,708 基金）</h3>
+<table>
+<tr><td style="width:110px"><b>数据源</b></td><td>getPublicFundJZInfoMore.do（nav_more，窗口检索）——<b>仅单日窗口</b>（多日窗口服务端 total 缩水 7,200/14万 实证，2026-12-20）；publicDailyReportData（快照端点）页宽被钳 20 行/页已弃用于日常，仅保留宇宙引导用途</td></tr>
+<tr><td><b>写入流程</b></td><td>nav_catchup 任务 → NavSnapshotCollector(catchup 模式) <b>内部按单日循环</b>（T-1..T 各一日）→ 每日 ~126 页 × 300 行 → parse_nav_page → nav_rows_to_db：<br>① <b>全 NULL 占位行写入前过滤</b>（六值字段全空的类别重复行 ~1.0 万/日，2026-12-20 规则）<br>② 宇宙注册前置（占位行的基金仍注册 registry/info）<br>③ eid_fund_nav ODKU（UK: EID_FUND_ID+CLASS_CODE+VALUATION_DATE）</td></tr>
+<tr><td><b>调度</b></td><td>nav_eid_em_2300 / nav_eid_em_0500 双链（23:00/05:00），每日 ~14 分钟；T±1 双日拉保证 QDII 等迟到披露收敛</td></tr>
+<tr><td><b>覆盖</b></td><td>2025-01-08 ~ 2026-12-18；2025 年历史广度按用户指示暂停（恢复用 nav_history_walker 逐周切片——注意周窗口已实证不可用，须改单日循环）</td></tr>
+<tr><td><b>已知问题</b></td><td>历史 walker 周窗口曾因 total 缩水产生"假边界 2025-01-07"；货币基金行 SHARE_NAV 为 NULL 属正常（万份收益/七日年化列）；ETL 消费按"行有效性 = 任一值字段非空"过滤</td></tr>
+</table>
+</div>
+
+<!-- 4.3 bulletin -->
+<div class="card">
+<h3 style="margin-top:0">4.3 eid_bulletin（公告索引 · 58,816 行 · 一切事件流的根）</h3>
+<table>
+<tr><td style="width:110px"><b>数据源</b></td><td>advanced_search_report.do（全类型码，mDataProp 必带否则钳 20 行/页）；<b>XBRL 发现路由</b>：advanced_search_xbrl.do（码+日期 → XBRL 体系 uploadInfoId，与公告明细 id 不同空间）</td></tr>
+<tr><td><b>写入流程</b></td><td>bulletin_index 链（07:00/19:00 一天两次）→ bulletin_daily 按单日(自然日)扫全类型码 → 页 JSON 原样归档 → bulletin_row_to_db → ODKU（UK: UPLOAD_INFO_DETAIL_ID）；<br><b>XBRL id 回填</b>：xbrl_ids.backfill_xbrl_ids(码, 窗口) 按 (FUND_CODE, UPLOAD_DATE) join → 回填 XBRL_INSTANCE_ID → 重置对应管线 DONE 台账（排除已 XBRL 源行，防循环重处理）→ 管线下一窗口自动升级为 XBRL 源</td></tr>
+<tr><td><b>字段语义</b></td><td>UPLOAD_INFO_DETAIL_ID=公告明细键（PDF/解析路由键）；UPLOAD_INFO_ID=父 id；XBRL_INSTANCE_ID=<b>XBRL 体系实例 id</b>（instance_html_view 路由参数，勿与明细 id 混用——404 教训）；PDF_PATH/XBRL_PATH=raw 归档相对路径</td></tr>
+<tr><td><b>覆盖</b></td><td>2025-05-30 ~ 2026-12-18；FC100050/FC130050/FC190 三码/FA010070-080 全年完整；FB 季报两码历史完整（17,802+15,074）；长尾码（FA010030/FC210010 等）仅 2026-12-08 起日增量（历史未回补）</td></tr>
+<tr><td><b>已知问题</b></td><td>当日公告索引滞后（19:00 链兜当日）；跨度 >1-3 月静默返空（一律月度切片）；台账数字镜像生成列（TARGET_NUM）设计已入库待迁移</td></tr>
+</table>
+</div>
+
+<!-- 4.4 事件表 -->
+<div class="card">
+<h3 style="margin-top:0">4.4 事件表（eid_event_dividend / _manager / _fee / _split）</h3>
+<table>
+<tr><th style="width:150px">表</th><th>eid_event_dividend（分红 · 6,579 行）</th><th>eid_event_manager（104 行）</th><th>eid_event_fee（69 行）/ eid_event_split（0 行）</th></tr>
+<tr><td>数据源</td><td>FC130050/FC130060 公告（PDF + <b>XBRL 实例 HTML 优先</b>）</td><td>FC100050 等公告（events-parse 批量解析）</td><td>FC140010 费率变动 / FC130060 拆分公告（PDF）</td></tr>
+<tr><td>写入流程</td><td>dividend_pipeline：扫描(台账反连接) → <b>prefer_xbrl 跳过 PDF 预取</b> → instance_html_view(iid) → parse_dividend_xbrl（分级方案表：交易代码行/方案行按列对齐，元/10份÷10=每份）→ <b>每份额类别一行</b>（UK 含 FUND_CODE，migration 0012）→ 先删后插 → DONE 台账；无实例/解析空 → PDF extract_events 回退（MEDIUM 单行）</td><td>events-parse：FC100050 等公告 PDF → 经理事件行（与 manager_change_ann 互补的早期流程）</td><td>events-parse：费率变动行 / 拆分行（split 尚无数据——2026 无拆分公告或未覆盖）</td></tr>
+<tr><td>UK / 幂等</td><td>(SOURCE_TYPE, ANNOUNCE_DETAIL_ID, EID_FUND_ID, EX_DATE, FUND_CODE)</td><td>(ANNOUNCE_DETAIL_ID 类)</td><td>同源 ODKU</td></tr>
+<tr><td>当前质量</td><td class="ok">XBRL 源 97%（6,389/6,579）· NULL 仅 16 行（原 705）· CASH 6,572</td><td class="warn">覆盖薄（manager_info 主档依赖它）</td><td class="warn">fee 69 行；split 0 行</td></tr>
+<tr><td>调度</td><td>dividend_1115 链（11:15/15:00, days=10）</td><td>events-parse（历史批量）</td><td>同左（FC140010 未索引——shareclass 费率 enrich 的上游缺口）</td></tr>
+</table>
+<p class="small">注：eid_event_dividend 的 DIVIDEND_TYPE=CASH（元/10份）；PER_UNIT_AMOUNT=方案值÷10；SOURCE_TYPE='XBRL'/'ANNOUNCE'/'DIVAPI'（DIVAPI=getDividendInfo 结构化接口，预留未接）。</p>
+</div>
+
+<!-- 4.5 公告解析表 -->
+<div class="card">
+<h3 style="margin-top:0">4.5 公告解析落地表</h3>
+<table>
+<tr><th style="width:150px">表</th><th>eid_fund_manager_change_ann（经理变更 · 4,855 行）</th><th>eid_fund_subs_ann（申赎 · <span class="bad">0 行</span>）</th></tr>
+<tr><td>数据源</td><td>FC100050 公告：<b>XBRL 三列模型优先</b>（instance_html_view：新任/离任/其他三列 + 生效日）+ PDF 双序锚定回退；实例 id 经 backfill 路由回填</td><td>FC190090/100/110 公告（PDF 文本 + 状态规则；XBRL 实例检索已证实可用——解析器待开发）</td></tr>
+<tr><td>写入流程</td><td>manager_change_pipeline：扫描 → prefer_xbrl → XBRL HTML → xbrl_manager_parser 三列段合并（_merge_segments 多段并集顿号）→ UK 先删后插（ANNOUNCE_DETAIL_ID+FUND_CODE）→ HIGH 新任行派生 <b>fund_info.MANAGER_NAME 现任快照</b>（留任共同经理并集保序）→ DONE 台账</td><td>subs_pipeline：扫描 → 解析（FC190 状态规则：开放/暂停/恢复/限额）→ eid_fund_subs_ann 落地 → shareclass SUBS_STATUS enrich 的上游</td></tr>
+<tr><td>当前质量</td><td class="ok">XBRL 源 98%（4,771/4,855）· HIGH 4,837（99.6%）· 12 个月全覆盖 · 4/5 月缺口已补（790 行）</td><td class="bad">链已注册(subs_1200)但落地 0 行——待排查（管线/表迁移状态）</td></tr>
+<tr><td>调度</td><td>manager_change_0800 链（days=10）</td><td>subs_1200 链（days=10）</td></tr>
+<tr><td>已知问题</td><td>FUND_CODE=NULL 公司级公告 ~23 条永久 FAILED（台账留痕人工定性）；PDF 回退行置信 MEDIUM</td><td>问题⑥（详见问题清单）</td></tr>
+</table>
+</div>
+
+<!-- 4.6 主档表 -->
+<div class="card">
+<h3 style="margin-top:0">4.6 主档表</h3>
+<table>
+<tr><th style="width:150px">表</th><th>eid_fund_manager_info（经理主档 · <span class="bad">1 行</span>）</th><th>eid_fund_mgmt_company（管理人 · 150 行）</th></tr>
+<tr><td>数据源</td><td>eid_event_manager 事件聚合 + 经理页采集</td><td>管理人详情采集（org_show 等）</td></tr>
+<tr><td>写入流程</td><td>manager-info-refresh：事件聚合派生经理任职档案（纯 DB 无 HTTP）</td><td>company 采集流程</td></tr>
+<tr><td>状态</td><td class="bad">派生异常——104 事件只出 1 行，需排查（问题⑤）</td><td><span class="tag t-green">正常</span></td></tr>
+</table>
+</div>
+
+<!-- 4.7 台账簿记 -->
+<div class="card">
+<h3 style="margin-top:0">4.7 台账与簿记表</h3>
+<table>
+<tr><th style="width:170px">表</th><th>作用</th><th>要点</th></tr>
+<tr><td>eid_process_log</td><td><b>处理台账</b>（一切管线防重复的核心）</td><td>UK(PROCESS_TYPE, TARGET_ID)；DONE 跳过/FAILED 重试；TARGET_ID=公告明细 id 字符串（多态键；数字镜像列 TARGET_NUM 设计已入库待迁移）</td></tr>
+<tr><td>eid_crawl_batch</td><td>采集批次簿记</td><td>BATCH_ID={日期}_{域}_{序号}；SCOPE_JSON 寻址复用（ODKU 复用不刷 TIME_ADD——断言须按 SCOPE 匹配的教训）；ERROR_MSG 记毒份清单（1024 上限）</td></tr>
+<tr><td>eid_raw_fetch_catalog</td><td>原始件目录</td><td>UK(RAW_PATH)；与 RawStore 磁盘件一一对应；bulletin_index 域簿记曾被测试误清（已根治）</td></tr>
+<tr><td>eid_endpoint_health</td><td>端点健康/退避</td><td>连续失败→BACKOFF_UNTIL 熔断让路；misc/fake.do 为测试哨兵</td></tr>
+<tr><td>t_task_run</td><td>任务运行台账（API/调度器）</td><td>UK(TASK_NAME, STARTED_AT)；API 重启后按 PID 对账僵尸行；em 会话曾清理历史行（取证记）</td></tr>
+</table>
+</div>
+
+<!-- ============ 五. 单管线流程明细 ============ -->
+<h2>五、单管线流程明细（以经理变更为例，其余同构）</h2>
+<pre>
+manager_change_pipeline(days=10)
+  │
+  ├─ 1. 扫描   _scan_bulletins(['FC100050'], start, end)              ← eid_bulletin 窗口查询
+  │            LEFT JOIN eid_process_log (manager_change_parse, DONE)  ← 台账反连接防重复
+  │            ORDER BY UPLOAD_DATE DESC → limit 截断(DONE 行不占名额)
+  ├─ 2. 逐份   prefer_xbrl? ─ 是 → 跳过 PDF 预取(省 1 请求)
+  │            │   _ensure_xbrl_html(iid=XBRL_INSTANCE_ID)
+  │            │     → instance_html_view.do?instanceid=... (200+体积+标记校验, 失败重下×1)
+  │            │     → RawStore 归档 xbrl_instance/{iid}.html + XBRL_PATH 回填
+  │            │   parse_manager_change_xbrl → 三列段 → _merge_segments
+  │            └─ 否/失败 → ensure_pdf(缺失下载→归档→PDF_PATH 回填) → parse_manager_change(PDF 文本)
+  ├─ 3. 落地   DELETE(ANNOUNCE_DETAIL_ID+FUND_CODE) → INSERT ODKU eid_fund_manager_change_ann
+  │            + HIGH 新任 → fund_info.MANAGER_NAME 现任快照派生(存在更新 HIGH IN 行则本行是旧闻不覆盖)
+  │            + eid_process_log DONE(同事务原子; 失败整体回滚→FAILED 独立补记→下一轮重试)
+  └─ 4. 批次   update_batch_cursor + finish_batch(ERROR_MSG=毒份清单[:900]) — 单份异常不中止整批
+</pre>
+<p class="small">同构管线：dividend（分级多行）、gaiyao（概要标签→fund_info 富集列）、subs（状态规则→subs_ann）、fund_rpt（季报年报 XBRL 五表，已注册待落地表迁移）。</p>
+
+<!-- ============ 六. 约束与怪癖 ============ -->
+<h2>六、约束与平台怪癖（设计红线）</h2>
+<table>
+<tr><th style="width:230px">约束</th><th>内容</th><th>应对</th></tr>
+<tr><td>6 秒单飞行限流</td><td>所有 EID 请求经 LocalRateLimiter 4.5~7.5s 随机抖动；翻页禁止无间隔连发</td><td>全管线内置；批量任务以天计只能串行排队</td></tr>
+<tr><td>并发池 ≤4</td><td>容器任务进程并存上限 4（用户指定）；EM(em_*) 任务彼此互斥（封禁史）</td><td>task_runner 并发池 + 409 拒绝</td></tr>
+<tr><td>夜间重建窗口</td><td>21~22 点净值端点缩水 95%</td><td>夜链避开（23:00/05:00 双链）</td></tr>
+<tr><td>日期跨度上限</td><td>公告检索 >1-3 月静默返空</td><td>一律月度切片</td></tr>
+<tr><td>nav_more 多日窗口 total 缩水</td><td>7 日窗报 7,200 vs 实际 14 万</td><td>nav-catchup 内部按单日循环（2026-12-20 修复）</td></tr>
+<tr><td>快照端点页宽钳制</td><td>publicDailyReportData 20 行/页（mDataProp 变体均无效）</td><td>NAV 弃用，仅宇宙引导</td></tr>
+<tr><td>近期公告索引滞后</td><td>当日部分公告次日可见</td><td>T+1 口径 + bulletin 双链兜底</td></tr>
+<tr><td>ODKU 复用不刷 TIME_ADD</td><td>时间护栏对复用行失效</td><td>清理用时间护栏、断言按 SCOPE/RAW_PATH 精确匹配</td></tr>
+<tr><td>测试哨兵纪律</td><td>dev 库与真实数据共存</td><td>测试键一律 ZZ*/99 万段 + test_test_hygiene 静态哨兵（12-20 事故根治）</td></tr>
+</table>
+
+<!-- ============ 七. 已知问题 ============ -->
+<h2>七、已知问题与缺口（截至 2026-12-31）</h2>
+<div class="prob p1"><b>① eid_fund_subs_ann = 0 行</b>
+<ul><li>subs_1200 链已注册运行但落地 0 行（11,508 条 FC190 索引在库）——管线/表迁移状态待排查；XBRL 实例检索已证实对 FC190 可用</li></ul></div>
+<div class="prob p1"><b>② fund_info 概要富集列 ≈0%（费率/基准/投资目标/运作方式）</b>
+<ul><li>12-20 事故清空后未重建；解锁点 = 概要 XBRL 解析器（样本 gaiyao_xbrl_sample.html 已锚定，结构规整）→ gaiyao-refresh 全量</li></ul></div>
+<div class="prob p1"><b>③ eid_fund_manager_info = 1 行</b>
+<ul><li>104 条经理事件只派生 1 行——manager-info-refresh 派生逻辑待排查</li></ul></div>
+<div class="prob p2"><b>④ fund_info SKELETON ~7,400（52% FULL）</b>
+<ul><li>fund-info-backfill 逐夜推进（本轮 8,193→9,889 进行中）；注意 12-25 用户指示：增量挂起改近 10 天窗口模式，全量待统一容器化安排</li></ul></div>
+<div class="prob p2"><b>⑤ 经理主档/管理人覆盖薄</b><ul><li>eid_event_manager 104 行 / mgmt_company 150 行——采集面待扩</li></ul></div>
+<div class="prob p2"><b>⑥ 长尾公告码历史未回补</b><ul><li>FA010030/FC210010/FA020020/FC200030/FA030020/FC900010 等仅 12-08 起日增量；补齐用 XBRL 检索列表反哺（检索已实证覆盖 FA/FC 全系）</li></ul></div>
+<div class="prob p2"><b>⑦ eid_fund_rpt 季报年报五表</b><ul><li>fund_rpt_parse 任务已注册（XBRL 优先），落地表迁移未建——2026 年报季（3-4 月）前就绪</li></ul></div>
+<div class="prob p2"><b>⑧ 跨端单飞行</b><ul><li>宿主机与容器进程互不可见 PID——t_task_run 台账近似互斥；根治可用 MySQL GET_LOCK（连接级跨端）</li></ul></div>
+<div class="prob p3"><b>⑨ QDII 外币份额</b> EID 不收录（人民币份额映射）；<b>REIT 扫描件</b>分红 LOW 行人工补录；<b>2025 年净值广度</b>按指示暂停（恢复须单日循环版 walker）</div>
+
+<div class="card" style="margin-top:20px">
+<b>维护提示</b>：本数据截至 2026-12-31；前版 <a href="eid_pipeline_overview_20261220.html">eid_pipeline_overview_20261220.html</a>（含 12-20 事故取证与净化记录）。所有数字可按第四章各表 SQL 实查复核。
+</div>
+</div>
+</body>
+</html>
